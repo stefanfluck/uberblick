@@ -2,6 +2,8 @@
 
 A simple task list in a single file. It runs in Microsoft Edge or Google Chrome, needs no installation and no account, and sends nothing over the network. Your tasks are saved in a folder that you choose.
 
+![The Today view with open tasks, done tasks and the sidebar](docs/assets/today.png)
+
 ## Getting started
 
 You need the file `Uberblick.zip`.
@@ -35,9 +37,17 @@ The list starts fresh every day. **Suggestions** opens on the right and offers y
 
 Click **+** to add one to Today. What you finish stays visible under **Done today**.
 
+## Show a list as a board
+
+Each list can be shown as a list or as a board with the columns Open, In progress, Waiting and Done. Switch with **List** and **Board** at the top right. Drag a task to another column to change its status.
+
+![A list shown as a board with four columns](docs/assets/kanban-view.png)
+
 ## Notes
 
-Every task has a note field in the right panel.
+Every task has a note field in the right panel. Click a task to open it.
+
+![A list with the details of a task and its note field on the right](docs/assets/task-edit.png)
 
 - **Format text:** use the buttons above the note, or Ctrl+B (bold), Ctrl+I (italic) and Ctrl+U (underline).
 - **Bullet list:** type `- ` at the start of a line, or use the list button. Press Enter twice to end the list.
@@ -47,6 +57,8 @@ Every task has a note field in the right panel.
 ## Review your last weeks
 
 **Review** at the bottom left shows what you got done in the last 1, 2 or 4 weeks, for example for a team meeting. Use the arrows to go back to earlier periods.
+
+![The review of the last two weeks](docs/assets/review.png)
 
 - Click a list to see its done tasks, or choose **By day**. Click a task to open it.
 - Steps count too: a done step of a task that is still open is listed with the name of the task.
@@ -112,7 +124,6 @@ $s.Save()
 | **Small window** | The button with the two frames at the top right opens a small window that stays on top of all other windows. It shows one list and a field for new tasks. You can minimize the main window, but don't close it. |
 | **Sidebar** | Click **Lists and Projects** or **Reminders** to fold the section or open it again. The number next to Reminders shows how many are active. When a reminder is due, the section opens by itself. |
 | **Reminders** | They are listed at the bottom left. When one is due, it moves to the top with a red time and a sound. It stays there until you click **In 10 min** or the crossed-out bell, which removes the reminder from the task. The task itself stays open. If it repeats, only this reminder is muted, and the next one comes as usual. Click a reminder to open its list and the task. This works only while the app is open; missed reminders appear the next time you open it. |
-| **Board** | Each list can be shown as a list or as a board with Open, In progress, Waiting and Done. |
 | **Steps** | To turn a step into its own task, point at the step and click the arrow. The name and due date are kept. |
 | **Waiting** | Shows the waiting tasks of all lists, for example when you need an answer from someone. Set the status to **Waiting** in the task details, or drag the task to the Waiting column of the board. |
 | **Next steps** | The circled **N** marks a task as a next step, as in Getting Things Done. |
