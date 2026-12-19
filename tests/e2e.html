@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Uberblick: e2e test</title>
+<style>body{margin:0;font:14px system-ui}#log{padding:8px 12px;white-space:pre-wrap}iframe{width:1500px;height:850px;border:1px solid #999}</style>
+</head>
+<body>
+<div id="log">Running… please leave this window visible.</div>
+<iframe id="f"></iframe>
+<script>
+'use strict';
+/* Started by tests/run.py. The app runs in an iframe at /app (uberblick.html plus mocked file pickers). */
+const frame = document.getElementById('f'), tests = [], errors = [];
+let W, D;                                             // window and document of the app
+const ev = code => W.eval(code);                      // reaches the app's top-level let/const
+const $ = s => D.querySelector(s), $$ = s => [...D.querySelectorAll(s)];
+const ok = (cond, msg) => { if (!cond) throw new Error(msg || 'assertion failed'); };
+const eq = (a, b, msg = '') => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error(`${msg} got ${x}, expected ${y}`); };
+async function until(fn, what) {
+  const end = performance.now() + 8000;
+  for (;;) {
+    let v; try { v = await fn(); } catch { v = false; }
+    if (v) return v;
+    if (performance.now() > end) throw new Error('Timed out: ' + what);
+    await new Promise(r => setTimeout(r, 20));
+  }
+}
+async function load(query = '') {
+  await new Promise(r => { frame.onload = r; frame.src = '/app?' + query + '&' + Date.now(); });
+  W = window.W_ = frame.contentWindow; D = W.document;
+  W.addEventListener('error', e => errors.push(e.message));
+  W.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
+}
+const dir = () => navigator.storage.getDirectory();
+const readText = async () => (await (await (await dir()).getFileHandle('tasks.json')).getFile()).text();
+const readFile = async () => JSON.parse(await readText());
+async function writeFile(text) { const w = await (await (await dir()).getFileHandle('tasks.json', { create: true })).createWritable(); await w.write(text); await w.close(); }
+const backups = () => dir().then(d => d.getDirectoryHandle('backups', { create: true }));
+const backupNames = async () => { const out = []; for await (const n of (await backups()).keys()) out.push(n); return out.sort(); };
+async function writeBackup(name, text) { const w = await (await (await backups()).getFileHandle(name, { create: true })).createWritable(); await w.write(text); await w.close(); }
+const readBackup = async name => (await (await (await backups()).getFileHandle(name)).getFile()).text();
+const ctrl = (el, k, shiftKey = false) => { const e = new W.KeyboardEvent('keydown', { key: k, ctrlKey: true, shiftKey, bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; };
+const saved = () => until(() => ev('version === savedVersion && !saving'), 'save');
+const task = title => ev('data').tasks.find(t => t.title === title && !t.done);
+const row = title => $$('.task').find(r => r.querySelector('.ttitle').textContent === title);
+const rows = () => $$('.task .ttitle').map(x => x.textContent);
+const nav = name => $$('.nav-item').find(n => n.querySelector('.name').textContent === name);
+const card = (col, title) => [...$(`.col[data-col=${col}]`).querySelectorAll('.task')].find(r => r.querySelector('.ttitle').textContent === title);
+const cards = col => [...$(`.col[data-col=${col}]`).querySelectorAll('.ttitle')].map(x => x.textContent);
+const own = d => d.lists.filter(l => l.id !== 'inbox');      // without New tasks
+const day = n => ev(`addDays(today(), ${n})`);
+function type(el, value, event = 'input') { el.value = value; el.dispatchEvent(new W.Event(event, { bubbles: true })); }
+const key = (el, k) => el.dispatchEvent(new W.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+function add(title) { $('#newTask').value = title; $('#addForm').requestSubmit(); }
+function addStep(title) { $('#addStep').value = title; key($('#addStep'), 'Enter'); }
+function dragTo(from, to, below) {
+  const dt = new W.DataTransfer(), r = to.getBoundingClientRect(), y = below ? r.bottom - 2 : r.top + 2;
+  const fire = (el, t) => el.dispatchEvent(new W.DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 5, clientY: y }));
+  fire(from, 'dragstart'); fire(to, 'dragover'); fire(to, 'drop'); if (from.isConnected) fire(from, 'dragend');
+}
+async function test(name, fn) {
+  try { await fn(); tests.push({ name, ok: true }); } catch (e) { tests.push({ name, ok: false, error: String(e.message || e) }); }
+  document.getElementById('log').textContent = `${tests.length} tests run, ${tests.filter(t => !t.ok).length} failed`;
+}
+
+/* Screenshot: serialise the app into an SVG image and draw it on a canvas. */
+async function shot(name, dark, W = window.W_, D = W.document) {
+  if (!location.search.includes('shots')) return;
+  const w = W.innerWidth, hgt = W.innerHeight, body = D.body.cloneNode(true);
+  body.querySelectorAll('script').forEach(s => s.remove());
+  const src = [...D.body.querySelectorAll('input,textarea,select')], dst = [...body.querySelectorAll('input,textarea,select')];
+  src.forEach((el, i) => {
+    if (el.tagName === 'TEXTAREA') dst[i].textContent = el.value;
+    else if (el.tagName === 'SELECT') [...dst[i].options].forEach((o, j) => o.toggleAttribute('selected', j === el.selectedIndex));
+    else dst[i].setAttribute('value', el.value);
+  });
+  const css = D.querySelector('style').textContent.replace(/@media \(prefers-color-scheme:dark\)/g, dark ? '@media all' : '@media not all')
+    .replace(':root{\n', ':root,.root{\n').replace(/html,body\{/, '.root{').replace(/\nbody\{/, '\n.root{').replace('body.mini', '.root.mini').replace('body.alert', '.root.alert').replace(/ {2}:root\{ color-scheme/, '  :root,.root{ color-scheme');
+  const root = document.createElement('div'); root.className = 'root ' + D.body.className; root.style.cssText = `width:${w}px;height:${hgt}px;transform:translate(0)`;
+  root.append(...body.childNodes);
+  const style = document.createElement('style'); style.textContent = css;
+  const holder = document.createElement('div'); holder.append(style, root);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(holder)}</foreignObject></svg>`;
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await img.decode();
+  const c = document.createElement('canvas'); c.width = w; c.height = hgt; c.getContext('2d').drawImage(img, 0, 0);
+  await fetch('/shot/' + name, { method: 'POST', body: c.toDataURL('image/png') });
+}
+
+async function run() {
+  for (const x of ['tasks.json', 'backups']) try { await (await dir()).removeEntry(x, { recursive: true }); } catch {}
+  localStorage.clear();
+  await new Promise(r => { const q = indexedDB.deleteDatabase('tasks-html'); q.onsuccess = q.onerror = q.onblocked = r; });
+
+  await load();
+  await test('choose a folder, create file', async () => {
+    const btn = await until(() => $$('.btn').find(b => b.textContent.startsWith('Choose a folder')), 'start screen');
+    btn.click(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'file mode'); await saved();
+    eq((await readFile()).version, 11, 'version'); eq((await readFile()).lists.map(l => l.name), ['New tasks'], 'starts with New tasks only'); ok(D.title.startsWith('Uberblick'));
+  });
+  await test('rename list, add lists and tasks', async () => {
+    $('#addList').click(); type($('#titleInput'), 'Projekt');
+    $('#addList').click(); type($('#titleInput'), 'Privat');
+    nav('Projekt').click(); add('C'); add('B'); add('A');
+    eq(rows(), ['A', 'B', 'C']); await saved();
+    eq(own(await readFile()).map(l => l.name), ['Projekt', 'Privat']);
+  });
+  await test('reorder by drag and move to another list', async () => {
+    dragTo(row('A'), row('C'), true); eq(rows(), ['B', 'C', 'A']);
+    add('Move me'); dragTo(row('Move me'), nav('Privat')); eq(rows(), ['B', 'C', 'A']);
+    nav('Privat').click(); eq(rows(), ['Move me']); nav('Projekt').click();
+  });
+  await test('notes, star, due chips, status in details', async () => {
+    row('B').click(); type($('#dNotes'), 'Treffpunkt Hauptplatz');
+    const gap = () => Math.round($('.d-foot').getBoundingClientRect().top - $('.notes').getBoundingClientRect().bottom), tall = $('#dNotes').offsetHeight, height = frame.style.height; eq(gap(), 20, 'notes reach down to the footer');
+    frame.style.height = '450px'; ok($('#dNotes').offsetHeight === 105 && tall > 105 && $('.d-scroll').scrollHeight > $('.d-scroll').clientHeight, 'low window: the notes stay usable, the pane scrolls'); frame.style.height = height; eq($('#dNotes').offsetHeight, tall);
+    $('#details .star').click(); ok(task('B').important); ok($('#details .star').classList.contains('on'));
+    $$('#details .chip').find(c => c.textContent === 'Tomorrow').click(); eq(task('B').due, day(1));
+    const s = $('#details select[aria-label=Status]'); type(s, 'waiting', 'change'); eq(task('B').status, 'waiting');
+    ok(row('B').querySelector('.pill').textContent === 'Waiting', 'pill in list');
+  });
+
+  await test('notes: existing text, formatting, bullets, links, paste, search', async () => {
+    nav('Projekt').click(); row('B').click(); const N = () => $('#dNotes'), old = task('B').notes, sel = W.getSelection(), all = () => { N().focus(); sel.selectAllChildren(N()); }, btn = c => $(`.n-bar [data-cmd=${c}]`), put = v => { type(N(), v); N().focus(); }, cmd = (c, v) => D.execCommand(c, false, v);
+    for (const v of ['', 'a', 'a\n\nb\n', '\n\n', '- a\n- b\nc\n- ', ' indented\n\ttab', '<b>x</b> y <i><u>z</u></i><b>!</b>', '\\<b>typed\\</b>', '2*3 a_b **x** <p> & &lt; C:\\x \\\\<y>', 'see www.a.ch/x_(1), or (https://b.ch/?q=1&r=2).']) { N().value = v; eq(N().value, v, 'unchanged'); }
+    const v0 = ev('version'); task('B').notes = 'if a <b> c\nnext'; ev('renderDetails()'); eq([N().innerText.trim(), ev('version'), task('B').notes], ['if a <b> c\nnext', v0, 'if a <b> c\nnext'], 'opening a note changes nothing');
+    put('<img src=x onerror=alert(1)> javascript:alert(1)'); ok(!N().querySelector('img,a'), 'no HTML from a note');
+    put('Hello'); all(); btn('bold').click(); eq(task('B').notes, '<b>Hello</b>'); ok(btn('bold').classList.contains('on')); btn('bold').click(); eq(task('B').notes, 'Hello');
+    all(); const kb = new W.KeyboardEvent('keydown', { key: 'i', ctrlKey: true, bubbles: true, cancelable: true }); N().dispatchEvent(kb); all(); btn('underline').click(); ok(kb.defaultPrevented); eq(task('B').notes, '<i><u>Hello</u></i>');
+    put(''); ok(N().classList.contains('blank')); cmd('insertText', 'one'); cmd('insertParagraph'); cmd('insertText', 'two'); eq(task('B').notes, 'one\ntwo'); ok(!N().classList.contains('blank')); btn('insertUnorderedList').click(); eq(task('B').notes, 'one\n- two'); cmd('insertParagraph'); cmd('insertText', 'three'); eq(task('B').notes, 'one\n- two\n- three');
+    cmd('insertParagraph'); cmd('insertParagraph'); cmd('insertText', 'after'); eq(task('B').notes, 'one\n- two\n- three\nafter', 'an empty bullet ends the list'); btn('insertUnorderedList').click(); btn('insertUnorderedList').click(); eq(task('B').notes, 'one\n- two\n- three\nafter', 'bullet off');
+    cmd('insertParagraph'); cmd('insertText', '- '); N().dispatchEvent(new W.InputEvent('input', { inputType: 'insertText', data: ' ', bubbles: true })); cmd('insertText', 'typed'); eq(task('B').notes.split('\n').at(-1), '- typed'); ok([...N().querySelectorAll('li')].at(-1).textContent === 'typed', 'typing "- " starts a list');
+    put('x'); cmd('insertText', 'n>'); key(N(), 'n'); key(N(), 'Delete'); ok(task('B') && D.activeElement === N(), 'no shortcuts while typing');
+    const paste = d => { const c = new W.DataTransfer(); for (const k in d) c.setData(k, d[k]); N().dispatchEvent(new W.ClipboardEvent('paste', { clipboardData: c, bubbles: true, cancelable: true })); };
+    put(''); paste({ 'text/plain': 'Agenda\r\n•\tone\r\n• <b>two</b>\r\n', 'text/html': '<h1>Agenda</h1><img src=x>' }); eq(task('B').notes, 'Agenda\n- one\n- \\<b>two\\</b>'); ok(!N().querySelector('img,h1'));
+    put('a <b>bold</b> c'); sel.selectAllChildren(N().querySelector('b')); const c = new W.DataTransfer(); N().dispatchEvent(new W.ClipboardEvent('cut', { clipboardData: c, bubbles: true, cancelable: true })); eq([task('B').notes, c.getData('text/plain')], ['a  c', 'bold']); put(''); paste({ 'application/x-uberblick-note': c.getData('application/x-uberblick-note') }); eq(task('B').notes, '<b>bold</b>', 'cut and paste keep the formatting');
+    put('ab\n\n- <b>cd</b>ef'); for (const p of [[0, 1], [1, 0], [2, 3]]) { N().setSelectionRange(p); eq(N().selectionStart, p, 'caret'); }
+    put(''); cmd('insertText', 'see www.example.ch/a.'); ok(!N().querySelector('a')); D.hasFocus = () => true; N().dispatchEvent(new W.FocusEvent('blur')); delete D.hasFocus; const a = N().querySelector('a'); eq([a.textContent, a.href], ['www.example.ch/a', 'https://www.example.ch/a'], 'link after leaving the field');
+    const opened = [], open = W.open; W.open = (...x) => { opened.push(x); }; sel.collapse(N(), 0); a.click(); N().click(); W.open = open; eq(opened, [['https://www.example.ch/a', '_blank', 'noopener,noreferrer']]);
+    put('The <b>new</b> plan'); type($('#search'), 'new plan'); eq(rows(), ['B'], 'search ignores formatting'); type($('#search'), ''); await saved(); eq((await readFile()).tasks.find(x => x.title === 'B').notes, 'The <b>new</b> plan', 'readable in the file');
+    nav('Projekt').click(); row('B').click(); put('<b>Kick-off</b> on Monday, <u>room 12</u>\n\n- Agenda: www.example.ch/agenda\n- <i>Optional:</i> invite the team\n- Minutes: https://example.org/minutes'); await shot('notes-light'); await shot('notes-dark', true); put(old); await saved(); eq(task('B').notes, old);
+  });
+
+  await test('steps: add, toggle, collapsed by default, expand and collapse', async () => {
+    row('C').click(); addStep('Daten auslesen'); addStep('Bericht');
+    eq(task('C').steps.length, 2); ok($$('.s-body').every(b => b.hidden), 'starts collapsed');
+    $('.s-chev').click(); ok(!$$('.s-body')[0].hidden && $$('.s-body')[1].hidden, 'only the first is open');
+    const px = el => parseFloat(W.getComputedStyle(el).fontSize), left = s => Math.round($(s).getBoundingClientRect().left); ok(px($('#dTitle')) > px($('.step input')) && px($('.step input')) > px($('#dNotes')), 'title > steps > other text'); eq([left('.step .check'), left('.add-step .plus')], [left('#dTitle'), left('#dTitle')], 'steps are indented to the title'); const mid = s => { const r = $(s).getBoundingClientRect(); return r.top + r.height / 2; }; eq(mid('#dTitle'), mid('#addForm'), 'title is level with the new-task field'); eq([mid('.d-top .star'), $('.d-top .star svg').getBoundingClientRect().width, $('.task .star svg').getBoundingClientRect().width], [mid('#dTitle'), 22, 18], 'bigger icons, centered on the title');
+    $('.s-chev').click(); ok($$('.s-body')[0].hidden, 'closed again'); $('.s-chev').click();
+    $('.step .check').click(); ok(task('C').steps[0].done); ok(!$$('.s-body')[0].hidden, 'stays open after a re-render'); $('.step .check').click();
+  });
+  await test('step becomes a task: name and date copied, opened, undo', async () => {
+    const before = ev('JSON.stringify(data.tasks)'), up = i => $$('.step')[i].querySelector('.x.up'); addStep('Promote me'); ev(`data.tasks.find(t => t.title === 'C').steps[2].due = '${day(2)}'; commit({ details: true })`);
+    $$('.step .check')[2].click(); ok(!up(2), 'not for completed steps'); $$('.step .check')[2].click(); $$('.step .x').forEach(x => x.style.opacity = 1); await shot('steps-light'); await shot('steps-dark', true); up(2).click();
+    const n = task('Promote me'); eq([n.due, n.listId, n.status, n.done, n.steps.length], [day(2), task('C').listId, 'open', false, 0]); eq(task('C').steps.map(s => s.title), ['Daten auslesen', 'Bericht'], 'moved out of the steps');
+    eq(ev('ui.selected'), n.id); eq([$('#dTitle').value, $('#details [aria-label="Due date"]').value], ['Promote me', day(2)], 'opened'); ok(row('Promote me').classList.contains('sel'));
+    ev('undo()'); ok(!task('Promote me')); eq(task('C').steps.length, 3, 'one undo brings the step back');
+    row('C').click(); up(2).click(); ok(task('Promote me').due === day(2)); ev(`data.tasks = ${before}; commit()`); $$('.toast').forEach(x => x.remove()); row('C').click();
+  });
+  await test('step due date: no re-render while typing, shown in row, Today and Planned', async () => {
+    const input = $('.s-body input[type=date]'); type(input, day(3), 'change');
+    ok(input.isConnected, 'date field must not be replaced'); eq(task('C').steps[0].due, day(3));
+    ok($('.s-due').textContent === ev(`dueLabel('${day(3)}')`), 'label'); ok(row('C').textContent.includes('Step '), 'row label');
+    nav('Planned').click(); ok(row('C'), 'in Planned'); nav('Today').click(); ok(!row('C'), 'not in Today yet');
+    ev('data').tasks.find(t => t.title === 'C').steps[0].due = day(-1); ev('commit()'); ok(row('C'), 'overdue step in Today');
+    ok(nav('Today').querySelector('.count.overdue'), 'red counter');
+    ev('data').tasks.find(t => t.title === 'C').steps[0].done = true; ev('commit()'); ok(!row('C'), 'gone once the step is done');
+    ev('data').tasks.find(t => t.title === 'C').steps[0].done = false; ev('commit()'); await saved();
+    eq((await readFile()).tasks.find(t => t.title === 'C').steps[0].due, day(-1), 'saved');
+  });
+
+  await test('next step flag and view', async () => {
+    eq($$('#smart .name').map(n => n.textContent), ['Today', 'Important', 'Next steps', 'Planned', 'Waiting', 'New tasks']);
+    nav('Projekt').click(); row('A').querySelector('.next').click(); ok(task('A').next); ok(!task('A').important);
+    nav('Next steps').click(); eq(rows(), ['A']);
+  });
+
+  await test('list emoji: pick, other, remove, Esc', async () => {
+    nav('Projekt').click(); $('#listEmoji').click(); ok(!$('#emojiPop').hidden);
+    eq($$('#emojiPop .emo-grid button').length, 48, 'grid'); $$('#emojiPop .emo-grid button').find(b => b.textContent === '📡').click();
+    ok($('#emojiPop').hidden); eq(nav('Projekt').querySelector('.emo').textContent, '📡');
+    $('#listEmoji').click(); type($('#emojiPop .emo-foot input'), '👩‍🔬 x'); eq(ev('viewList()').emoji, '👩‍🔬', 'joined emoji stays whole');
+    key(D.body, 'Escape'); ok($('#emojiPop').hidden, 'Esc closes');
+    nav('Privat').click(); $('#listEmoji').click(); $$('#emojiPop .emo-grid button')[0].click(); $('#listEmoji').click(); $('#emojiPop .emo-foot .chip').click(); eq(ev('viewList()').emoji, '');
+    nav('Important').click(); ok($('#viewSwitch').hidden, 'no board in smart views'); await saved();
+    eq(own(await readFile())[0].emoji, '👩‍🔬');
+  });
+
+  await test('board: columns and drag between them', async () => {
+    nav('Projekt').click(); $('#vBoard').click(); eq($$('.col-h').map(c => c.firstChild.textContent), ['Open', 'In progress', 'Waiting', 'Done']);
+    eq([cards('open'), cards('waiting')], [['C', 'A'], ['B']]);
+    dragTo(card('open', 'A'), $('.col[data-col=progress]')); eq(cards('progress'), ['A']);
+    dragTo(card('open', 'C'), card('progress', 'A')); eq(cards('progress'), ['C', 'A'], 'above A');
+    dragTo(card('progress', 'C'), card('progress', 'A'), true); eq(cards('progress'), ['A', 'C'], 'below A');
+    dragTo(card('progress', 'A'), $('.col[data-col=done]')); ok(ev('data').tasks.find(t => t.title === 'A').done); eq(cards('done'), ['A']);
+    dragTo(card('done', 'A'), $('.col[data-col=open]')); ok(!task('A').done && task('A').doneAt === null); eq(cards('open'), ['A']);
+    add('From board'); eq(cards('open'), ['From board', 'A']); await saved();
+    eq((await readFile()).tasks.find(t => t.title === 'C').status, 'progress');
+  });
+  await test('board: completed column is limited', async () => {
+    ev(`for (let i = 0; i < 25; i++) data.tasks.push({ ...newTask(viewList().id, 'Old ' + i), done: true, doneAt: '2026-01-01T00:00:00.000Z' }); commit()`);
+    eq(cards('done').length, 20); $('.more').click(); eq(cards('done').length, 25);
+    ev(`data.tasks = data.tasks.filter(t => !t.title.startsWith('Old ')); commit()`);
+  });
+  await test('board: repeating task moved to Done creates the next one in Open', async () => {
+    add('Weekly'); Object.assign(task('Weekly'), { repeat: 'weekly', due: day(0), next: true, status: 'waiting' });
+    task('Weekly').steps.push({ id: 's1', title: 'x', done: true, due: day(-1) }); ev('commit()');
+    dragTo(card('waiting', 'Weekly'), $('.col[data-col=done]'));
+    const n = task('Weekly'); eq([n.due, n.status, n.next, n.steps[0].done, n.steps[0].due], [day(7), 'open', false, false, day(6)]);
+    eq([cards('open').includes('Weekly'), cards('done')], [true, ['Weekly']]);
+  });
+
+  await test('details width: drag, limits, saved, double-click resets', async () => {
+    card('progress', 'C').click(); const pane = $('#details'), grip = $('#grip'); eq(pane.offsetWidth, 360, 'default');
+    const p = (t, x) => grip.dispatchEvent(new W.PointerEvent(t, { bubbles: true, clientX: x, button: 0, pointerId: 1 }));
+    p('pointerdown', 1000); p('pointermove', 850); p('pointerup', 850); eq(pane.offsetWidth, 510, 'wider');
+    eq(JSON.parse(localStorage.getItem('tasksapp.ui')).detailsWidth, 510, 'saved');
+    p('pointerdown', 1000); p('pointermove', 3000); eq(pane.offsetWidth, 300, 'minimum'); p('pointermove', -3000); ok($('#main').offsetWidth >= 319, 'main area keeps its space'); p('pointercancel', 0);
+    eq(pane.offsetWidth, 510, 'cancel restores'); grip.dispatchEvent(new W.MouseEvent('dblclick', { bubbles: true })); eq(pane.offsetWidth, 360, 'reset');
+    p('pointerdown', 1000); p('pointermove', 900); p('pointerup', 900);
+  });
+  $$('.toast').forEach(x => x.remove());
+  await test('board: all four columns fit next to the details pane', async () => { const a = $('#taskArea'); ok(a.scrollWidth <= a.clientWidth, `${a.scrollWidth} > ${a.clientWidth}`); });
+  await shot('board-light'); await shot('board-dark', true);
+
+  await test('reminders in the sidebar: upcoming, due, once, snooze, remove, undo', async () => {
+    const rem = x => $$('.rem').find(r => r.querySelector('.rem-t').textContent === x), act = (x, label) => [...rem(x).querySelectorAll('button')].find(b => b.textContent === label).click(), past = ev('fmtDT(new Date(Date.now() - 60000))');
+    ok($('#reminders').textContent.includes('No reminders')); ok($('#addList').compareDocumentPosition($('#reminders')) & 4, 'New list is above');
+    ev('window.fired = 0; window.realFire = fireReminder; fireReminder = t => { window.fired++; realFire(t); }');
+    task('B').remind = day(1) + 'T08:30'; task('C').remind = past; ev('commit()'); ok(!rem('B').classList.contains('due')); ev('checkReminders()'); ev('checkReminders()'); eq(W.fired, 1, 'fires once');
+    ok(rem('C').classList.contains('due')); eq($$('.rem-t').map(x => x.textContent), ['C', 'B'], 'due first'); ok(!$('.toast.reminder'), 'no pop-up in the main window'); await shot('reminders-light'); await shot('reminders-dark', true);
+    const left = e => e.getBoundingClientRect().left, mid = e => left(e) + e.getBoundingClientRect().width / 2, navRow = nav('Today'); eq([left(rem('B').querySelector('.rem-t')), mid(rem('B').querySelector('.flag'))], [left(navRow.querySelector('.name')), mid(navRow.querySelector('.ic'))], 'lined up with the lists');
+    ok($('.rem-h').classList.contains('due')); eq($$('.rem .rem-a').length, 1, 'actions only when due');
+    act('C', 'In 10 min'); ok(!rem('C').classList.contains('due') && task('C').remind > past); task('C').remind = past; task('C').reminded = false; ev('checkReminders()'); eq(W.fired, 2);
+    row('C')?.click(); card('progress', 'C')?.click(); const mute = x => rem(x).querySelector('.flag').click(), n = ev('data.tasks.filter(t => t.done).length'); ok(!$('.rem .check'), 'tasks can not be completed here'); mute('C'); ok(!rem('C') && task('C')); eq([task('C').remind, $('#details [aria-label="Reminder date"]').value, ev('data.tasks.filter(t => t.done).length')], [null, '', n], 'only the reminder is gone');
+    [...$$('.toast button')].find(b => b.textContent === 'Undo').click(); ok(rem('C').classList.contains('due')); eq(task('C').remind, past, 'undo'); mute('C'); ev('checkReminders()'); eq(W.fired, 2); $$('.toast').forEach(x => x.remove()); task('C').remind = past; Object.assign(task('C'), { reminded: true, remindSeen: true }); ev('commit({ details: true })'); ok(!rem('C'), 'dismissed in an older version');
+    add('R1'); task('R1').remind = past; ev('checkReminders()'); mute('R1'); ok(!rem('R1') && task('R1')); ok(ev('ui.selected') !== task('R1').id, 'the bell does not open the task'); $$('.toast').forEach(x => x.remove()); rem('B').click(); eq($('#dTitle').value, 'B');
+    nav('Today').click(); rem('B').click(); eq([ev('viewList()').name, $('#dTitle').value], ['Projekt', 'B'], 'opens the list too'); ok(nav('Projekt').classList.contains('active'));
+    const later = day(1) + 'T09:00'; add('Rep'); Object.assign(task('Rep'), { repeat: 'weekly', due: day(1), remind: later }); ev('commit()'); mute('Rep'); ok(!rem('Rep')); eq(task('Rep').remind, later, 'repeating: date is kept'); ok($('.toast').textContent.includes('until next time'));
+    ev('undo()'); ok(rem('Rep') && !rem('Rep').classList.contains('due'), 'undo: upcoming again, not due'); $$('.toast').forEach(x => x.remove()); mute('Rep'); const first = task('Rep').id; ev('toggleDone')(task('Rep'));
+    ok(task('Rep').id !== first); eq([task('Rep').remind, task('Rep').reminded, task('Rep').remindSeen], [day(8) + 'T09:00', false, false], 'the next one reminds again'); ok(rem('Rep'));
+    $$('.toast').forEach(x => x.remove()); ev(`data.tasks = data.tasks.filter(x => x.title !== 'Rep'); commit()`); rem('B').click();
+    ev(`data.tasks = data.tasks.filter(x => x.title !== 'R1'); commit()`); task('B').remind = null; ev('commit({ details: true })'); ok(!$('#status').textContent.includes('Notification'));
+  });
+  await test('sidebar: sections fold, number of reminders, usable in a low window', async () => {
+    const was = ev('JSON.stringify(data)'), view = ev('ui.view'), selected = ev('ui.selected'), height = frame.style.height, side = $('#sideScroll'), all = ev('newTask(sortedLists()[1].id, "x")'), num = () => $('.rem-n')?.textContent ?? '', base = Number(num() || 0);
+    ok(side.scrollHeight <= side.clientHeight, 'no scrolling in a normal window');
+    W.extra = [1, 2, 3, 4, 5].map(i => ({ ...all, id: 'side' + i, title: 'Side ' + i, remind: day(i) + 'T09:00' })); ev('data.tasks.push(...window.extra)'); W.extra = [1, 2, 3, 4, 5, 6].map(i => ({ id: 'sl' + i, name: 'Extra ' + i, emoji: '', color: 'none', review: true, order: 50 + i })); ev('data.lists.push(...window.extra); commit()');
+    eq(num(), String(base + 5)); ev('removeReminder')('side5'); eq(num(), String(base + 4), 'muted or removed ones do not count');
+    const plain = s => $(s).scrollHeight <= $(s).clientHeight && W.getComputedStyle($(s)).overflowY === 'visible'; ok(plain('#lists') && plain('.rem-list')); $('.rem-h').click(); ok(plain('#lists'), 'no scroller in the lists when the reminders are folded'); await shot('side-many-light'); $('.rem-h').click();
+    const inView = el => { el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(), s = side.getBoundingClientRect(); return r.height > 0 && r.top >= s.top - 1 && r.bottom <= s.bottom + 1; };
+    for (const px of ['450px', '360px']) {
+      frame.style.height = px; ok(plain('#lists') && plain('.rem-list'), px + ': only one scroller'); ok(side.scrollHeight > side.clientHeight, px + ': scrolls');
+      for (const el of [nav('Extra 6'), $$('.rem').at(-1), $('#reviewBtn'), nav('Today')]) ok(inView(el), px + ': reachable'); ok($('#search').getBoundingClientRect().top >= 0 && $('#setBtn').getBoundingClientRect().top >= 0, 'name, settings and search stay');
+      eq(side.offsetWidth - side.clientWidth, 10, 'narrow scrollbar');
+      if (px === '450px') { await shot('side-low-light'); side.scrollTop = 1e4; const top = side.scrollTop; ev('renderSidebar()'); eq(side.scrollTop, top, 'keeps its position'); await shot('side-low-end-light'); side.scrollTop = 0; }
+    }
+    $('#listsHead').click(); $('.rem-h').click(); ok($('#lists').hidden && $('#addList').hidden && !$('.rem') && nav('Today')); eq(num(), String(base + 4), 'number stays'); eq([$('#listsHead'), $('.rem-h')].map(x => x.getAttribute('aria-expanded')), ['false', 'false']); await shot('side-folded-low-light');
+    frame.style.height = height; await shot('side-folded-dark', true); await saved(); await load(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'reload'); ok($('#lists').hidden && !$('.rem'), 'remembered');
+    $('#listsHead').click(); ok(!$('#lists').hidden && nav('Extra 1') && !$('.rem')); Object.assign(task('Side 1'), { remind: ev('fmtDT(new Date(Date.now() - 60000))'), reminded: false }); ev('checkReminders()'); ok($$('.rem.due').some(x => x.textContent.includes('Side 1')), 'a due reminder opens the section'); $('.rem-h').click(); ok(!$('.rem') && $('.rem-h').classList.contains('due')); $('.rem-h').click(); ok($('.rem'));
+    W.was = was; W.view = [view, selected]; ev('data = normalize(JSON.parse(window.was)); [ui.view, ui.selected] = window.view; resetHistory(); commit({ details: true })'); $$('.toast').forEach(x => x.remove()); await saved();
+  });
+  await test('settings: file, backups and folder behind the gear', async () => {
+    const pop = $('#setPop'), gear = $('#setBtn'), labels = () => [...pop.querySelectorAll('button')].map(b => b.textContent), box = el => el.getBoundingClientRect(); await saved();
+    ok(pop.hidden && !$('#sidebar footer') && !gear.classList.contains('err')); ok(box(gear).left >= box($('#me')).right && Math.abs(box(gear).top + box(gear).height / 2 - box($('#me')).top - box($('#me')).height / 2) < 1, 'right of the name, same height');
+    gear.click(); ok(!pop.hidden && pop.textContent.includes('tasks.json')); eq(labels(), ['Backups', 'Switch folder']); ok(box(pop).right <= box($('#sidebar')).right); await shot('settings-light'); await shot('settings-dark', true); key(D.body, 'Escape'); ok(pop.hidden, 'Esc');
+    gear.click(); $('#me').click(); ok(pop.hidden && !$('#mePop').hidden, 'one at a time'); gear.click(); ok(!pop.hidden && $('#mePop').hidden); gear.click(); ok(pop.hidden, 'second click closes');
+    gear.click(); [...pop.querySelectorAll('button')][0].click(); ok(pop.hidden); await until(() => !$('#overlay').hidden, 'backups'); ev('hideOverlay()');
+    ev('backupError = "x"; renderStatus()'); ok(gear.classList.contains('err') && gear.title.includes('problem'), 'a problem shows on the gear'); await shot('settings-error-light'); ev('backupError = null; renderStatus()'); ok(!gear.classList.contains('err'));
+  });
+  await test('reminder fields: 08:30 by default, time can be changed', async () => {
+    const d = $('#details [aria-label="Reminder date"]'), tm = $('#details [aria-label="Reminder time"]'); type(d, day(4), 'change'); eq([tm.value, task('B').remind], ['08:30', day(4) + 'T08:30']);
+    type(tm, '14:15', 'change'); eq(task('B').remind, day(4) + 'T14:15'); type(d, day(5), 'change'); eq(task('B').remind, day(5) + 'T14:15', 'own time is kept'); ok(d.isConnected, 'not replaced while typing');
+    type(d, '0002-01-01', 'change'); eq(task('B').remind, day(5) + 'T14:15', 'unfinished year'); type(d, '', 'change'); eq([tm.value, task('B').remind], ['', null]);
+    type(d, day(0), 'change'); ok(task('B').remind.slice(11) === '08:30' ? ev('hm(new Date())') < '08:30' : task('B').remind > ev('fmtDT(new Date())') || ev('hm(new Date())') >= '23:00', 'today: not in the past');
+    $$('#details .chip').find(c => c.textContent === 'Tomorrow 8:30').click(); eq(task('B').remind, day(1) + 'T08:30'); $$('#details .field').find(f => f.textContent.startsWith('Remind')).querySelector('.icon-btn').click(); eq(task('B').remind, null);
+    card('progress', 'C').click();
+  });
+  await test('empty date fields show nothing, filled ones do', async () => {
+    const due = $('#details [aria-label="Due date"]'), tm = $('#details [aria-label="Reminder time"]'), x = due.parentElement.querySelector('.icon-btn');
+    const seen = i => !i.matches('.field input.blank:not(:focus)'), before = due.value, set = v => { type(due, v, 'change'); due.blur(); };
+    set(''); eq([seen(due), W.getComputedStyle(x).visibility], [false, 'hidden']);
+    set(day(2)); eq([seen(due), W.getComputedStyle(x).visibility], [true, 'visible']);
+    x.click(); ok(due.classList.contains('blank'), 'after Clear'); set(before); eq(tm.classList.contains('blank'), !tm.value);
+  });
+  await test('check circle is on the first line of the title, at the same height in every row', async () => {
+    const view = ev('ui.view'), sel = ev('ui.selected'), mid = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+    nav('Planned').click(); const title = row('B').querySelector('.ttitle'); title.textContent = 'long title '.repeat(60); ok(title.offsetHeight > 20, 'wraps');
+    eq($$('.task').map(r => Math.round(mid(r.querySelector('.check')) - r.getBoundingClientRect().top)), $$('.task').map(() => 24));
+    for (const r of $$('.task')) ok(Math.abs(mid(r.querySelector('.check')) - r.querySelector('.ttitle').getBoundingClientRect().top - 10) < 1, 'first line');
+    ev(`ui.view = ${JSON.stringify(view)}; ui.selected = ${JSON.stringify(sel)}; savePrefs(); renderAll()`);
+  });
+  await test('delete and undo, search', async () => {
+    const n = ev('data.tasks.length'); card('open', 'A').click(); $('#details .d-foot .danger').click(); eq(ev('data.tasks.length'), n - 1);
+    $$('.toast button').find(b => b.textContent === 'Undo').click(); eq(ev('data.tasks.length'), n);
+    key(D.body, '>'); ok(D.activeElement === $('#search'), '> opens the search'); $('#search').blur();
+    type($('#search'), 'hauptplatz'); eq(rows(), ['B']); ok(!$('.col'), 'search is a list'); type($('#search'), 'daten'); eq(rows(), ['C']); type($('#search'), '');
+    $$('.toast').forEach(x => x.remove());
+  });
+  await test('reload: reconnects, keeps board, width and data', async () => {
+    await saved(); await load(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'reconnect');
+    ok($('.col'), 'board remembered'); card('progress', 'C').click(); eq($('#details').offsetWidth, 460, 'width'); eq(nav('Projekt').querySelector('.emo').textContent, '👩‍🔬');
+  });
+  $('#vList').click(); row('C').click(); $('.s-chev').click();
+  await shot('list-light'); await shot('list-dark', true);
+  $('#listEmoji').click(); await shot('emoji-light'); $('#emojiPop').hidden = true;
+  nav('Planned').click(); await shot('planned-light');
+
+  await test('Today shows what was completed today, open by default', async () => {
+    nav('Privat').click(); add('Done now'); add('Done before'); add('Still open');
+    row('Done now').querySelector('.check').click(); row('Done before').querySelector('.check').click();
+    ev('data').tasks.find(t => t.title === 'Done before').doneAt = new Date(Date.now() - 2 * 864e5).toISOString(); ev('commit()');
+    nav('Today').click(); ok(row('Done now').classList.contains('done'), 'visible without a due date'); ok(!row('Done before')); ok(!row('Still open'));
+    const head = () => $$('.group-h').find(g => g.textContent.includes('Done today'));
+    ok(nav('Today').querySelector('.count').textContent === '1', 'counter only counts open tasks');
+    head().click(); ok(!row('Done now'), 'folded'); ev('ui').collapsed.today = day(-1); ev('renderMain()'); ok(row('Done now'), 'open again the next day');
+    nav('Important').click(); ok(!head(), 'only in Today'); nav('Today').click();
+  });
+  await test('Today: sun adds and removes, due tasks stay, quick add has no due date', async () => {
+    nav('Privat').click(); const sun = x => row(x).querySelector('.sun'); ok(!sun('Still open').classList.contains('on')); sun('Still open').click();
+    eq([task('Still open').todayOn, task('Still open').due], [day(0), null]); nav('Today').click(); eq(rows().filter(x => x === 'Still open').length, 1);
+    eq($$('.group-h').map(g => g.textContent.replace('▾', '')), ['Done today (2)'], 'one list without groups');
+    sun('Still open').click(); ok(!row('Still open')); eq(task('Still open').todayOn, null);
+    ok(sun('C').classList.contains('on'), 'due task shows the sun'); sun('C').click(); ok(row('C') && $$('.toast').some(x => x.textContent.includes('stays in Today'))); eq(task('C').todayOn, null); $$('.toast').forEach(x => x.remove());
+    add('Quick today'); eq([task('Quick today').todayOn, task('Quick today').due], [day(0), null]); ok(row('Quick today'));
+    row('Quick today').click(); $('#details .sun').click(); ok(!row('Quick today')); ok(!$('#details .sun').classList.contains('on')); key(D.body, 'Escape');
+  });
+  await test('right-click menu: Today, next step, important, due dates', async () => {
+    const T = (id, o = {}) => ({ ...ev("newTask(sortedLists()[1].id, 'x')"), id, title: id, order: 50, ...o }), was = ev('JSON.stringify(data)'), view = ev('ui.view');
+    W.extra = [T('menu-a'), T('menu-b', { next: true }), T('menu-done', { done: true, doneAt: new Date().toISOString() })]; ev('data.tasks.push(...window.extra); ui.view = "list:" + sortedLists()[1].id; commit({ details: true })');
+    const wasBoard = $('#taskArea').classList.contains('board'); $('#vList').click();
+    const menu = $('#taskMenu'), right = (el, x = 400, y = 300) => { const e = new W.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 }); el.dispatchEvent(e); return e.defaultPrevented; };
+    const labels = () => [...menu.querySelectorAll('button')].map(b => (b.disabled ? '-' : '') + b.textContent), pick = (title, label) => { right(row(title)); [...menu.querySelectorAll('button')].find(b => b.textContent === label).click(); ok(menu.hidden && !$('.ctx'), 'closed'); };
+    ok(right(row('menu-a'))); ok(!menu.hidden && row('menu-a').classList.contains('ctx')); eq(ev('ui.selected'), null, 'does not open the task'); eq(labels(), ['Add to Today', 'Mark as next step', 'Mark as important', 'Due today', 'Due tomorrow', '-Remove due date', 'Move to…']); await shot('menu-light'); await shot('menu-dark', true);
+    key(menu, 'ArrowDown'); eq(D.activeElement.textContent, 'Add to Today'); key(D.activeElement, 'ArrowUp'); eq(D.activeElement.textContent, 'Move to…'); key(D.activeElement, 'Escape'); ok(menu.hidden && !$('.ctx'), 'Esc');
+    pick('menu-a', 'Add to Today'); eq([task('menu-a').todayOn, task('menu-a').due], [day(0), null]); right(row('menu-a')); eq(labels()[0], 'Remove from Today'); pick('menu-a', 'Remove from Today'); eq(task('menu-a').todayOn, null);
+    pick('menu-a', 'Mark as next step'); pick('menu-a', 'Mark as important'); eq([task('menu-a').next, task('menu-a').important], [true, true]); pick('menu-b', 'Remove from next steps'); eq(task('menu-b').next, false);
+    pick('menu-a', 'Due tomorrow'); eq(task('menu-a').due, day(1)); row('menu-a').click(); pick('menu-a', 'Due today'); eq([task('menu-a').due, $('#details input[type=date]').value], [day(0), day(0)], 'the details follow'); right(row('menu-a')); eq([labels()[0], labels()[3], labels()[5]], ['-In Today (due)', '-Due today', 'Remove due date']); pick('menu-a', 'Remove due date'); eq([task('menu-a').due, $('#details input[type=date]').value], [null, ''], 'due date removed'); ev('undo()'); eq(task('menu-a').due, day(0));
+    right(row('menu-b')); key(menu, 'Delete'); ok(task('menu-a'), 'Del in the menu deletes nothing'); $('#main').dispatchEvent(new W.PointerEvent('pointerdown', { bubbles: true })); ok(menu.hidden, 'click elsewhere');
+    right(row('menu-b'), W.innerWidth - 2, W.innerHeight - 2); const r = menu.getBoundingClientRect(); ok(r.right <= W.innerWidth && r.bottom <= W.innerHeight, 'stays in the window'); ev('closePops()');
+    ok(!right($('#taskArea')) && menu.hidden, 'empty area');
+    ev('undo()'); eq(task('menu-a').due, day(1), 'undo');
+    $('#vBoard').click(); ok(right(row('menu-b')) && !menu.hidden, 'board'); ok(!right(row('menu-done')) && menu.hidden, 'not for completed tasks'); if (!wasBoard) $('#vList').click();
+    W.was = was; ev(`data = normalize(JSON.parse(window.was)); ui.view = '${view}'; ui.selected = null; resetHistory(); commit({ details: true })`); await saved();
+  });
+  await test('Waiting: all waiting tasks of every list', async () => {
+    const was = ev('JSON.stringify(data)'), n = () => Number(nav('Waiting').querySelector('.count')?.textContent || 0), base = n(), T = (title, list, o) => ({ ...ev('newTask')(ev('sortedLists()')[list].id, title), status: 'waiting', ...o });
+    W.extra = [T('W-later', 1, { due: day(5) }), T('W-soon', 2, { due: day(2) }), T('W-none', 0), T('W-open', 1, { status: 'open' }), T('W-done', 1, { done: true, doneAt: new Date().toISOString() })]; ev('data.tasks.push(...window.extra); commit()');
+    nav('Waiting').click(); eq(rows().filter(x => x.startsWith('W-')), ['W-soon', 'W-later', 'W-none'], 'from all lists, earliest date first'); eq([n(), $('#titleInput').value, $('#addForm').hidden], [base + 3, 'Waiting', true]); ok(row('W-soon').textContent.includes('Privat'), 'names the list'); await shot('waiting-light'); await shot('waiting-dark', true);
+    row('W-soon').click(); type($('#details select[aria-label=Status]'), 'progress', 'change'); ok(!row('W-soon')); eq(n(), base + 2, 'gone when the status changes'); row('W-none').querySelector('.check').click(); ok(!row('W-none')); eq(n(), base + 1, 'gone when done');
+    ev('data.tasks.forEach(t => { if (t.status === "waiting") t.status = "open"; }); ui.selected = null; commit({ details: true })'); ok($('#taskArea .empty').textContent.includes('No waiting tasks')); eq(n(), 0);
+    W.was = was; ev('data = normalize(JSON.parse(window.was)); ui.view = "today"; ui.selected = null; resetHistory(); commit({ details: true })'); $$('.toast').forEach(x => x.remove()); await saved();
+  });
+  await test('New tasks: fixed list, default for Today, sorting by drag and Move to', async () => {
+    const was = ev('JSON.stringify(data)'), inbox = () => ev('data').tasks.filter(t => t.listId === 'inbox' && !t.done).map(t => t.title).sort(), before = inbox(), hidden = s => $(s).hidden;
+    for (const v of ['Important', 'Next steps', 'Waiting', 'Planned']) { nav(v).click(); ok(hidden('#addForm'), v + ': nothing can be added'); } key(D.body, 'n'); ok(D.activeElement !== $('#newTask')); await shot('planned-noadd-light');
+    nav('Privat').click(); nav('Today').click(); ok(!hidden('#addForm')); eq($('#newTask').placeholder, 'Add a task to “New tasks”, for today'); add('In-1'); eq([task('In-1').listId, task('In-1').todayOn], ['inbox', day(0)], 'not in the list opened last');
+    nav('New tasks').click(); ok(!hidden('#addForm') && row('In-1')); add('In-2'); add('In-3'); eq(inbox(), [...before, 'In-1', 'In-2', 'In-3'].sort()); eq(Number(nav('New tasks').querySelector('.count').textContent), inbox().length);
+    ok(hidden('#delList') && hidden('#viewSwitch') && !$('#listEmoji').disabled && $('#titleInput').readOnly && !nav('New tasks').draggable, 'fixed'); $('#delList').click(); ok(nav('New tasks')); await shot('inbox-light'); await shot('inbox-dark', true);
+    const bg = () => W.getComputedStyle($('#main')).backgroundColor, plain = bg(); $('#listEmoji').click(); ok(!$('#emojiPop .emo-grid') && $('#listEmoji').title.endsWith('New tasks'), 'colors only'); $('#emojiPop .sw.c-teal').click(); ok(bg() !== plain && $('#emojiPop').hidden, 'color'); await saved(); eq((await readFile()).lists.find(l => l.id === 'inbox').color, 'teal'); eq(ev('normalize(JSON.parse(lastJson)).lists.find(l => l.id === INBOX).color'), 'teal', 'kept when loading'); await shot('inbox-tint-light'); await shot('inbox-tint-dark', true); $('#listEmoji').click(); $('#emojiPop .sw.c-none').click(); eq(bg(), plain);
+    nav('Today').click(); row('In-1').querySelector('.check').click(); const doneMsg = () => $$('.toast').filter(x => x.textContent.startsWith('Done: ')); eq(doneMsg().length, 1); ok(doneMsg()[0].textContent.includes('“In-1”')); await shot('done-toast-light'); [...doneMsg()[0].querySelectorAll('button')].find(b => b.textContent === 'Undo').click(); ok(task('In-1') && !task('In-1').doneAt && !doneMsg().length, 'undo'); nav('New tasks').click();
+    row('In-2').querySelector('.check').click(); row('In-3').querySelector('.check').click(); eq(doneMsg().map(x => x.textContent.includes('“In-3”')), [true], 'only the latest message'); for (const x of ['In-2', 'In-3']) ev('toggleDone')(ev('data').tasks.find(t => t.title === x)); ok(!doneMsg().length && task('In-2') && task('In-3'));
+    const order = () => $$('#lists .name').map(x => x.textContent); eq(order(), ['Projekt', 'Privat']); dragTo(nav('Privat'), nav('New tasks')); eq(order(), ['Projekt', 'Privat'], 'no list above it'); dragTo(nav('Privat'), nav('Projekt')); eq(order(), ['Privat', 'Projekt']); dragTo(nav('Projekt'), nav('Privat')); eq(order(), ['Projekt', 'Privat']); eq($$('#smart .name').at(-1).textContent, 'New tasks');
+    dragTo(row('In-2'), nav('Privat')); ok(!row('In-2')); dragTo(row('In-3'), nav('Privat')); nav('Privat').click(); dragTo(row('In-3'), nav('New tasks')); eq(task('In-3').listId, 'inbox', 'and back'); nav('New tasks').click(); row('In-1').click();
+    const menu = $('#taskMenu'), press = x => [...menu.querySelectorAll('button')].find(b => b.textContent === x).click(); row('In-1').dispatchEvent(new W.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 400, clientY: 300 })); press('Move to…');
+    ok(!menu.hidden); eq([...menu.querySelectorAll('button')].map(b => (b.disabled ? '-' : '') + b.querySelector('.name').textContent), ['-New tasks', 'Projekt', 'Privat']); await shot('move-light'); press('Privat'); ok(menu.hidden && !row('In-1')); eq(task('In-1').listId, task('In-2').listId); eq($('#details select[aria-label=List]').value, task('In-1').listId, 'the details follow'); eq(task('In-1').todayOn, day(0), 'stays in Today'); ev('undo()'); eq(task('In-1').listId, 'inbox', 'undo');
+    await saved(); eq((await readFile()).lists.filter(l => l.id === 'inbox').length, 1); eq(ev("normalize({ lists: [{ id: 'a', name: 'A' }], tasks: [{ title: 'lost', listId: 'gone' }, { title: 'x', listId: 'a' }] }).tasks.map(t => t.listId)"), ['inbox', 'a'], 'tasks without a list');
+    W.was = was; ev('data = normalize(JSON.parse(window.was)); ui.view = "today"; ui.selected = null; resetHistory(); commit({ details: true })'); $$('.toast').forEach(x => x.remove()); await saved();
+  });
+  await test('suggestions: unfinished from earlier, next steps, due soon, each once', async () => {
+    Object.assign(task('Quick today'), { todayOn: day(-1), next: true }); Object.assign(task('Still open'), { todayOn: day(-6) }); ev('commit()');
+    ok(!row('Quick today'), 'yesterday has expired'); ok(!$('.sugg-box'), 'closed at first'); ok(/\((\d+)\)/.test($('#suggBtn').textContent), 'counter'); $('#suggBtn').click();
+    const groups = () => { const out = {}; let k; for (const e of $('.sugg-box').children) { if (e.matches('.group-h')) out[k = e.textContent.replace(/ \(.*/, '')] = []; else if (e.matches('.sugg')) out[k].push(e.querySelector('.ttitle').textContent); } return out; };
+    eq(groups(), { 'Not finished from earlier days': ['Quick today', 'Still open'], 'Next steps': ['A'], 'Due in the next 7 days': ['B', 'Weekly'] });
+    ok($('.sugg').textContent.includes('Last in Today: Yesterday'));
+    const sugg = x => $$('.sugg').find(s => s.querySelector('.ttitle').textContent === x);
+    sugg('Quick today').querySelector('.plus-btn').click(); ok(row('Quick today') && !sugg('Quick today') && $('.sugg-box'), 'added, box stays open'); eq(task('Quick today').todayOn, day(0));
+    await shot('suggest-light'); await shot('suggest-dark', true);
+    ok($('#details .sugg-box') && !$('#taskArea .sugg'), 'in the right pane'); sugg('A').click(); ok($('#dTitle').value === 'A' && !$('.sugg-box'), 'details open');
+    $('#suggBtn').click(); ok($('.sugg-box') && !$('#dTitle'), 'button brings them back'); sugg('A').click(); $('#details .d-foot .icon-btn').click(); ok($('.sugg-box'), 'closing details shows them again');
+    key(D.body, 'Escape'); ok($('#details').hidden, 'Esc closes them'); $('#suggBtn').click();
+    sugg('Still open').querySelector('[title^=Stop]').click(); eq(task('Still open').todayOn, null); ok(!groups()['Not finished from earlier days']);
+    nav('Important').click(); ok($('#suggBtn').hidden && !$('.sugg-box'), 'only in Today'); nav('Today').click(); $('#suggBtn').click(); ok(!$('.sugg-box'));
+    ev('deleteTask(data.tasks.find(t => t.title === "Quick today"))'); $$('.toast').forEach(x => x.remove());
+  });
+  await test('Today: own order by drag, across lists, saved, list order unchanged', async () => {
+    nav('Today').click(); for (const x of ['T3', 'T2', 'T1']) add(x);
+    const open = () => $$('.task:not(.done) .ttitle').map(x => x.textContent); eq(open().sort(), ['C', 'T1', 'T2', 'T3']);
+    const listOrder = ev('data').tasks.map(x => x.order);
+    dragTo(row('T2'), row('C')); ok(open().indexOf('T2') === open().indexOf('C') - 1, 'above an overdue task of another list');
+    dragTo(row('C'), row(open().at(-1)), true); eq(open().at(-1), 'C'); eq(ev('data').tasks.map(x => x.order), listOrder, 'order in the lists');
+    const now = open(); add('T0'); eq(open(), ['T0', ...now], 'new tasks come first'); dragTo(row('T0'), row('C'), true); eq(open(), [...now, 'T0']);
+    await shot('today-order-light'); await saved(); await load(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'reconnect'); nav('Today').click(); eq(open(), [...now, 'T0'], 'after reload');
+    ev(`data.tasks = data.tasks.filter(x => !/^T\\d$/.test(x.title)); commit()`); await saved();
+  });
+  await test('Today: the line shows where a dragged task will go, as in the lists', async () => {
+    const lineIn = async (from, to, below) => {
+      const dt = new W.DataTransfer(), b = to.getBoundingClientRect(), fire = (el, type) => el.dispatchEvent(new W.DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: b.left + 5, clientY: below ? b.bottom - 2 : b.top + 2 }));
+      fire(from, 'dragstart'); fire(to, 'dragover'); const s = W.getComputedStyle(to).boxShadow; fire(from, 'dragend'); return s;
+    };
+    nav('Today').click(); add('D1'); const below = await lineIn(row('D1'), row('C'), true), above = await lineIn(row('D1'), row('C'), false);
+    ok(/ 0px 2px 0px 0px/.test(below), below); ok(/ 0px -2px 0px 0px/.test(above), above); ok($('.task').getBoundingClientRect().top - $('#taskArea').getBoundingClientRect().top >= 4, 'line above the first task is not cut off'); ok(!/ -2px 0px 0px/.test(W.getComputedStyle(row('C')).boxShadow), 'line disappears');
+    ev('deleteTask(data.tasks.find(x => x.title === "D1"))'); $$('.toast').forEach(x => x.remove());
+  });
+  await test('undo and redo: button, Ctrl+Z, Ctrl+Y, typing as one step', async () => {
+    nav('Privat').click(); const n = rows().length; add('U1'); add('U2'); eq(rows().length, n + 2); ok(ctrl($('#newTask'), 'z'), 'works in the empty new-task field'); eq([!!row('U1'), !!row('U2')], [true, false]);
+    ok(ctrl(D.body, 'y')); ok(row('U2'), 'redo'); ctrl(D.body, 'z'); ctrl(D.body, 'Z', true); ok(row('U2'), 'Ctrl+Shift+Z');
+    row('U1').click(); const title = $('#dTitle'); for (const x of ['U1a', 'U1ab', 'U1abc']) type(title, x); ok(!ctrl(title, 'z'), 'text fields keep their own undo'); title.blur(); $('#undoBtn').click(); ok(row('U1') && $('#dTitle').value === 'U1', 'typing undone in one step');
+    $('#details .d-foot .danger').click(); ok(!row('U1')); ctrl(D.body, 'z'); ok(row('U1')); [...$$('.toast button')].find(b => b.textContent === 'Undo').click(); eq(rows().filter(x => x === 'U1').length, 1, 'no duplicate');
+    const lists = ev('data.lists.length'), tasks = ev('data.tasks.length'); $('#delList').click(); ok(ev('data.lists.length') === lists - 1); $('#undoBtn').click(); eq([ev('data.lists.length'), ev('data.tasks.length')], [lists, tasks], 'deleted list');
+    nav('Privat').click(); task('U2').remind = ev('fmtDT(new Date(Date.now() - 60000))'); ev('commit()'); ev('window.fired = 0; window.realFire = fireReminder; fireReminder = t => { window.fired++; realFire(t); }'); ev('checkReminders()'); eq(W.fired, 1); row('U2').querySelector('.star').click(); ctrl(D.body, 'z'); ctrl(D.body, 'z'); ctrl(D.body, 'y'); const before = W.fired; ev('checkReminders()'); eq(W.fired, before, 'no second reminder');
+    ev(`data.tasks = data.tasks.filter(x => !/^U\\d$/.test(x.title)); commit()`); $$('.toast').forEach(x => x.remove()); await saved(); ok(!(await readFile()).tasks.some(x => x.title === 'U1'));
+  });
+  await test('daily backup: state before the first change, 14 kept, other files untouched', async () => {
+    for (let i = 1; i <= 16; i++) await writeBackup(`tasks-backup-${day(-i)}.json`, i === 2 ? '{broken' : JSON.stringify({ version: 1, lists: [{ id: 'x', name: 'Old list' }], tasks: [{ id: 'o', listId: 'x', title: 'Old ' + i }] }));
+    await writeBackup('notes.txt', 'mine'); await (await backups()).removeEntry(`tasks-backup-${day(0)}.json`); await saved();
+    const before = await readText(); ev('backupDay = null'); nav('Privat').click(); add('After backup'); await saved(); eq(await readBackup(`tasks-backup-${day(0)}.json`), before);
+    const names = await backupNames(); eq(names.filter(x => x.startsWith('tasks-backup')).length, 14); ok(names.includes('notes.txt')); ok(names.includes(`tasks-backup-${day(-13)}.json`) && !names.includes(`tasks-backup-${day(-14)}.json`));
+    add('Second change'); await saved(); eq(await readBackup(`tasks-backup-${day(0)}.json`), before, 'only once a day');
+  });
+  await test('restore a backup, with a copy of the current state and undo', async () => {
+    const now = ev('data.tasks.length'); [...$$('#status button')].find(b => b.textContent === 'Backups').click(); await until(() => $$('.bk').length === 14, 'list'); await shot('backups-light'); await shot('backups-dark', true);
+    ok($$('.bk')[2].textContent.includes('not readable') && !$$('.bk')[2].querySelector('button')); $$('.bk')[1].querySelector('button').click(); await until(() => $('#overlay').hidden, 'restored');
+    eq(ev('data.tasks.map(t => t.title)'), ['Old 1']); await saved(); eq((await readFile()).tasks.length, 1); const copy = (await backupNames()).find(x => x.startsWith('tasks-before-restore')); eq(JSON.parse(await readBackup(copy)).tasks.length, now);
+    ctrl(D.body, 'z'); eq(ev('data.tasks.length'), now, 'undo'); await saved(); $$('.toast').forEach(x => x.remove());
+  });
+  await test('a failing backup is reported but never blocks saving', async () => {
+    ev(`window.realDir = dirHandle; backupDay = null; dirHandle = { name: 'x', getDirectoryHandle: async () => { throw new Error('disk full'); } }`); nav('Privat').click(); add('Saved anyway'); await saved();
+    ok((await readFile()).tasks.some(x => x.title === 'Saved anyway')); ok($('#status').textContent.includes('Daily backup failed')); ev('dirHandle = window.realDir; commit()'); await saved(); ok(!$('#status').textContent.includes('failed'));
+  });
+  await test('single file: opens without folder, backups can be added later', async () => {
+    const n = ev('data.tasks.length'); [...$$('#status button')].find(b => b.textContent === 'Switch folder').click(); [...$$('.btn')].find(b => b.textContent.startsWith('Open a single file')).click();
+    await until(() => $('#overlay').hidden && !ev('dirHandle'), 'file only'); const b = [...$$('#status button')].find(x => x.textContent === 'Set up backups'); b.click(); (await until(() => $('#ovBox .primary'), 'folder button')).click();
+    await until(() => ev('!!dirHandle') && $$('.bk').length, 'folder added'); key(D.body, 'Escape'); ok($('#overlay').hidden); eq(ev('data.tasks.length'), n);
+  });
+  await test('profile: name, initials, emoji, picture, saved in the file', async () => {
+    ok($('#me').textContent.includes('Set your name')); $('#me').click(); type($('#mePop .wide'), 'Anna Muster');
+    eq($('#me .avatar').textContent, 'AM'); eq($('#me .name').textContent, 'Anna Muster'); ok($('#mePop .wide').isConnected, 'field stays while typing');
+    $$('#mePop .emo-grid button').find(b => b.textContent === '🦊').click(); eq($('#me .avatar').textContent, '🦊'); ok($('#mePop').hidden);
+    const c = document.createElement('canvas'); c.width = 900; c.height = 500; const g = c.getContext('2d'); g.fillStyle = '#0a7'; g.fillRect(0, 0, 900, 500);
+    const blob = await new Promise(res => c.toBlob(res)), dt = new W.DataTransfer(); dt.items.add(new W.File([blob], 'me.png', { type: 'image/png' }));
+    $('#me').click(); const f = $('#mePop input[type=file]'); f.files = dt.files; f.dispatchEvent(new W.Event('change'));
+    const img = await until(() => $('#me img'), 'picture'); await img.decode(); eq([img.naturalWidth, img.naturalHeight], [128, 128]);
+    await saved(); const p = (await readFile()).profile; eq(p.name, 'Anna Muster'); ok(p.avatar.startsWith('data:image/webp') && p.avatar.length < 20000, 'small');
+    eq(ev('validAvatar')('data:image/svg+xml;base64,AAAA'), '', 'other data is refused');
+    $('#me').click(); $$('#mePop .emo-grid button').find(b => b.textContent === '🦊').click();
+  });
+  const rgb = el => W.getComputedStyle(el).backgroundColor.match(/\d+/g).slice(0, 3).map(Number), bright = el => rgb(el).reduce((a, b) => a + b), grey = el => Math.max(...rgb(el)) - Math.min(...rgb(el)) <= 10;
+  const look = el => { const s = W.getComputedStyle(el); return [s.color, ...['--muted', '--line', '--border'].map(v => s.getPropertyValue(v).trim())]; };      // of a row
+  await test('list color: none by default, background in the list, bar in the other views', async () => {
+    const bg = () => W.getComputedStyle($('#main')).backgroundColor, bar = x => W.getComputedStyle(row(x), '::before').content !== 'none', pick = c => { $('#listEmoji').click(); $(`#emojiPop .sw.c-${c}`).click(); ok($('#emojiPop').hidden); };
+    eq(own(ev('data')).map(l => l.color), ['none', 'none'], 'new lists'); nav('Today').click(); const plain = bg(); ok(!bar('C') && !bar('Done now'), 'no bar');
+    nav('Privat').click(); eq(bg(), plain); ok($('#main').className === 'c-none'); const neutral = look(D.body), same = x => { eq(look(row(x)), neutral, 'text and lines of ' + x); ok(grey(row(x)), x + ' is not tinted'); }; $('#listEmoji').click(); ok($('#emojiPop .sw').matches('.c-none.on'), 'None comes first'); await shot('colors-light'); $('#emojiPop').hidden = true;
+    pick('pink'); ok(nav('Privat').classList.contains('c-pink') && row('Still open').classList.contains('c-pink')); const pink = bg(); ok(pink !== plain, 'background'); ok(!bar('Still open'), 'no bar in the list itself'); ev('closeDetails()'); same('Still open'); row('Still open').click(); same('Still open'); ok(bright(row('Still open')) > bright(row('Move me')), 'the selected task is brighter'); eq(rgb($('#viewSwitch')), rgb($('#sidebar')), 'List and Board are grey like the sidebar'); const dot = x => W.getComputedStyle(nav(x).querySelector('.emo'), '::before'); eq([dot('Privat').width, dot('Privat').backgroundColor, dot('Projekt').content], ['10px', W.getComputedStyle($('#emojiPop .sw.c-pink')).backgroundColor, 'none'], 'dot in the list color, or the emoji'); ok(grey($('#viewSwitch .on')) && Math.abs(bright($('#viewSwitch .on')) - bright($('#viewSwitch'))) > 60, 'the active button stands out'); await shot('tint-light'); await shot('tint-dark', true); await saved();
+    eq(own(await readFile()).map(l => l.color), ['none', 'pink']);
+    nav('Today').click(); eq(bg(), plain, 'Today is not tinted'); ok(bar('Done now') && !bar('C'), 'bar only for the list with a color'); eq(parseFloat(W.getComputedStyle(row('Done now'), '::before').height), row('Done now').clientHeight, 'bar has the full height');
+    nav('Privat').click(); type($('#search'), 'o'); eq(bg(), plain, 'search is not tinted'); type($('#search'), '');
+    nav('Projekt').click(); pick('green'); ok(bg() !== plain && bg() !== pink); const wasBoard = $('#taskArea').classList.contains('board'); $('#vBoard').click(); row('C')?.click(); await shot('tint-board-light'); await shot('tint-board-dark', true); if (!wasBoard) $('#vList').click();
+    pick('none'); eq(bg(), plain, 'None removes it'); pick('green'); nav('Planned').click(); ok(bar('B')); await shot('bars-light'); await shot('bars-dark', true); nav('Projekt').click(); pick('blue'); await saved();
+  });
+  nav('Today').click(); row('C').click(); $$('.toast').forEach(x => x.remove()); await shot('today-light'); await shot('today-dark', true);
+  $('#me').click(); await shot('profile-light'); ev('closePops()');
+  await test('Today: line below it, color from the sun icon, title can not be clicked', async () => {
+    eq([...$('#smart').children].map(x => x.querySelector('.name')?.textContent ?? x.className), ['Today', 'sep', 'Important', 'Next steps', 'Planned', 'Waiting', 'New tasks']); const title = s => { const c = W.getComputedStyle($(s)); return [c.fontSize, c.fontWeight, c.color, c.height, $(s + ' svg').getBoundingClientRect().left, $(s + ' svg').getBoundingClientRect().width]; }; eq([$('#listsHead').textContent, $('#listsHead').nextElementSibling.id], ['Lists and Projects', 'lists']); eq(title('#listsHead'), title('.rem-h'), 'looks like the Reminders title');
+    const bg = () => W.getComputedStyle($('#main')).backgroundColor, ti = $('#titleInput'), sun = $('#listEmoji'), hit = () => { const r = ti.getBoundingClientRect(); return D.elementFromPoint(r.left + 10, r.top + 10) === ti; };
+    nav('Today').click(); const plain = bg(); ok(!sun.hidden && sun.querySelector('.ic svg')); ok(!hit() && ti.tabIndex === -1, 'no cursor in the title');
+    sun.click(); ok(!$('#emojiPop').hidden && !$('#emojiPop .emo-grid'), 'colors only'); eq($$('#emojiPop .sw').length, ev('COLORS.length')); ok($('#emojiPop .sw.c-none').classList.contains('on')); await shot('today-colors-light');
+    $('#emojiPop .sw.c-teal').click(); ok($('#emojiPop').hidden && bg() !== plain, 'background'); ok(grey(row('Done now')), 'rows are not tinted'); await saved(); eq((await readFile()).profile.todayColor, 'teal'); await shot('today-tint-light'); await shot('today-tint-dark', true);
+    for (const v of ['Important', 'Next steps', 'Planned', 'Waiting']) { nav(v).click(); ok(bg() === plain && !sun.hidden, v + ' has its own color'); } nav('Today').click(); type($('#search'), 'o'); ok(bg() === plain && sun.hidden, 'search'); type($('#search'), '');
+    ok(bg() !== plain); ev('undo()'); eq(bg(), plain, 'undo'); ev('undo(true)'); ok(bg() !== plain); sun.click(); $('#emojiPop .sw.c-none').click(); eq(bg(), plain); $$('.toast').forEach(x => x.remove());
+    const views = { Important: ['important', 'amber'], 'Next steps': ['next', 'green'], Planned: ['planned', 'violet'], Waiting: ['waiting', 'blue'] }, tints = new Set();
+    for (const [v, [id, c]] of Object.entries(views)) {
+      nav(v).click(); sun.click(); ok(sun.title.endsWith(v) && !$('#emojiPop .emo-grid') && $('#emojiPop .sw.c-none').classList.contains('on'), v); $(`#emojiPop .sw.c-${c}`).click(); ok(bg() !== plain && $('#emojiPop').hidden, v); tints.add(bg());
+      ok($$('.task').length && $$('.task').every(grey), 'rows are not tinted'); await shot(id + '-tint-light'); await shot(id + '-tint-dark', true);
+    }
+    eq(tints.size, 4, 'each has its own'); nav('Today').click(); eq(bg(), plain); await saved(); const p = (await readFile()).profile; eq([p.todayColor, p.importantColor, p.nextColor, p.plannedColor, p.waitingColor], ['none', 'amber', 'green', 'violet', 'blue']);
+    for (const v of Object.keys(views)) { nav(v).click(); sun.click(); $('#emojiPop .sw.c-none').click(); eq(bg(), plain, v); }
+    nav('Privat').click(); ok(hit() && ti.tabIndex === 0, 'list names can still be edited'); await saved();
+  });
+
+  await test('small window: list, add, complete, switch list, open task, reminder, close', async () => {
+    nav('Projekt').click(); $('#pipBtn').click(); const w = await until(() => ev('pip'), 'window'), p = s => w.document.querySelector(s);
+    const list = () => [...w.document.querySelectorAll('.ttitle')].map(x => x.textContent), find = x => [...w.document.querySelectorAll('.task')].find(r => r.textContent.includes(x));
+    const n = list().length; ok(n > 2); ok(list().includes('C')); const input = p('#newTask'); input.value = 'From mini'; p('#addForm').requestSubmit();
+    eq(list()[0], 'From mini'); ok(task('From mini').listId === ev('viewList()').id); ok(p('#newTask') === input, 'input is kept'); ok(row('From mini'), 'main window too'); const go = v => { p('#miniView').value = v; p('#miniView').dispatchEvent(new w.Event('change')); }, at = p('#miniView').value; go('planned'); ok(p('#addForm').hidden, 'nothing to add in Planned'); go('today'); ok(!p('#addForm').hidden && input.placeholder.includes('New tasks')); go(at);
+    await shot('mini-light', false, w); await shot('mini-dark', true, w);
+    find('From mini').querySelector('.check').click(); ok(!list().includes('From mini')); ok(!task('From mini'));
+    const sel = p('#miniView'), opt = [...sel.options].find(o => o.textContent === 'Privat'); sel.value = opt.value; sel.dispatchEvent(new w.Event('change'));
+    ok(list().includes('Still open')); ok(w.document.body.className === 'mini c-pink'); find('Still open').click(); eq(ev('ui.selected'), task('Still open').id); eq(ev('viewList()').name, 'Privat');
+    w.document.hasFocus = () => true; const t = task('Still open'); t.remind = ev('fmtDT(new Date(Date.now() - 60000))'); ev('checkReminders()');
+    ok(p('.toast.reminder') && !$('.toast.reminder'), 'reminder in the small window'); eq([...p('.toast.reminder').querySelectorAll('button')].map(b => b.textContent), ['Open', 'In 10 min', 'Dismiss']); $('#pipBtn').click(); ok(ev('pip') === null); ok(!$('.toast.reminder') && $('.rem.due').textContent.includes('Still open'), 'still in the sidebar');
+    $$('.toast').forEach(x => x.remove()); await saved();
+  });
+
+  await test('external change reloads', async () => {
+    await saved(); const d = await readFile(); d.tasks.find(t => t.title === 'A').title = 'Changed outside'; await writeFile(JSON.stringify(d, null, 2));
+    await ev('checkExternal()'); ok(task('Changed outside'));
+  });
+  await test('file damaged outside is never overwritten, then recovers', async () => {
+    await saved(); const good = await readText(), n = ev('data.tasks.length'), broken = good.slice(0, 200), names = await backupNames();
+    await writeFile(broken); await ev('checkExternal()'); ok(!$('#banner').hidden && $('#banner b').textContent.includes('can’t be read'), 'warning'); eq(ev('data.tasks.length'), n, 'tasks stay in the window');
+    nav('Projekt').click(); if ($('#vList')) $('#vList').click(); add('Typed meanwhile'); await until(() => !ev('saving') && ev('saveError'), 'refused'); await ev('save()');
+    eq(await readText(), broken, 'file untouched'); ok($('#banner').textContent.includes('did not overwrite') && $('#banner b').textContent.includes('not saved')); eq(await backupNames(), names, 'no damaged backup');
+    await writeFile(good); [...$$('#banner button')].find(b => b.textContent === 'Try again')?.click(); await until(() => ev('version === savedVersion && !saveError'), 'saved again');
+    ok((await readFile()).tasks.some(t => t.title === 'Typed meanwhile'));
+    const newer = JSON.stringify({ ...(await readFile()), version: 99 }); await writeFile(newer); ev('commit()'); await until(() => ev('!saving && saveError'), 'newer refused'); eq(await readText(), newer);
+    await writeFile(good); await ev('retrySave()'); ok(!ev('saveError') && $('#banner').hidden && !D.body.classList.contains('alert'));
+  });
+  const T = (title, o = {}) => ({ id: 'id-' + title, listId: 'l1', title, done: false, doneAt: null, status: 'open', important: false, next: false, todayOn: null, todayOrder: null, due: null, remind: null, reminded: false, remindSeen: false, repeat: null, notes: '', steps: [], created: '2026-12-01T00:00:00.000Z', order: 0, ...o });
+  const F = (tasks, lists = ['l1']) => JSON.stringify({ app: 'tasks-html', version: 6, updated: '2026-12-01T00:00:00.000Z', profile: { name: '', avatar: '' }, lists: lists.map((id, order) => ({ id, name: 'List ' + id, emoji: '', color: 'none', order })), tasks }, null, 2);
+  const open = async text => { await writeFile(text); await load(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'open'); };
+  const press = label => [...$$('#banner button, #ovBox button')].find(b => b.textContent === label).click();
+  await test('changed here and on another PC: both are kept', async () => {
+    const step = (id, o = {}) => ({ id, title: id, done: false, due: null, ...o });
+    await open(F([T('Shared', { steps: [step('s1'), step('s2')] }), T('Clash'), T('Deleted there'), T('Deleted there, edited here'), T('Deleted here'), T('Deleted here, edited there')], ['l1', 'l2']));
+    nav('List l1').click(); row('Shared').click(); $('#dNotes').focus(); const d = await readFile(), t = x => d.tasks.find(y => y.title === x), mine = x => ev('data.tasks').find(y => y.title === x), seen = mine('Clash');
+    Object.assign(t('Shared'), { due: day(3), order: 9 }); t('Shared').steps[0].done = true; t('Shared').steps.push(step('s3')); t('Clash').notes = 'there'; t('Clash').important = true; t('Deleted here, edited there').notes = 'x'; d.lists[0].name = 'Renamed there';
+    d.tasks = d.tasks.filter(x => !x.title.startsWith('Deleted there')); d.tasks.push(T('New there')); d.lists = d.lists.filter(l => l.id !== 'l2'); const other = JSON.stringify(d, null, 2);
+    mine('Shared').steps[1].title = 'Edited here'; seen.notes = 'here'; mine('Deleted there, edited here').notes = 'y'; ev(`data.tasks = data.tasks.filter(x => !x.title.startsWith('Deleted here')); data.tasks.push({ ...newTask('l2', 'New here in l2') })`);
+    await writeFile(other); $('#dNotes').value = 'typing'; $('#dNotes').dispatchEvent(new W.Event('input', { bubbles: true })); await saved(); const f = await readFile(), g = x => f.tasks.find(y => y.title === x);
+    eq(f.tasks.map(x => x.title).sort(), ['Clash', 'Deleted here, edited there', 'Deleted there, edited here', 'New here in l2', 'New there', 'Shared']);
+    eq([g('Shared').due, g('Shared').notes, g('Shared').steps.map(s => [s.title, s.done])], [day(3), 'typing', [['s1', true], ['Edited here', false], ['s3', false]]], 'fields and steps');
+    eq([g('Clash').notes, g('Clash').important], ['here', true]); ok(mine('Clash') === seen, 'same object'); eq(own(f).map(l => l.name).sort(), ['List l2', 'Renamed there'], 'the list with the new task stays');
+    const toasts = $$('.toast').map(x => x.textContent).join(); ok(toasts.includes('“Clash”') && !toasts.includes('“Shared”'), toasts); eq(D.activeElement.id, 'dNotes', 'focus stays'); eq($('#details [aria-label="Due date"]').value, day(3), 'details show the change');
+    const copy = (await backupNames()).filter(x => x.startsWith('tasks-other-version')).pop(); eq(await readBackup(copy), other, 'copy of the other version'); await ev('showBackups()'); ok($('#ovBox').textContent.includes('other window or PC')); ev('hideOverlay()');
+    nav('Renamed there').click(); add('Afterwards'); await saved(); eq((await readFile()).tasks.length, 7); $$('.toast').forEach(x => x.remove());
+  });
+  await test('empty file at the start: nothing is written, a backup can be restored', async () => {
+    await open(F([T('Precious')])); await ev('dailyBackup()'); await writeBackup('tasks-backup-2099-01-01.json', F([T('Precious')])); await writeFile(''); await load();
+    await until(() => $('#ovBox h1')?.textContent.includes('is empty'), 'message'); eq(await readText(), '', 'untouched'); ok(ev('data === null')); await shot('empty-light'); await shot('empty-dark', true);
+    $('.bk .chip').click(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'restored'); eq(ev('data.tasks.map(t => t.title)'), ['Precious']); eq((await readFile()).tasks.length, 1);
+    await writeFile(''); await load(); await until(() => $('#ovBox h1')?.textContent.includes('is empty'), 'message'); press('Start with an empty list'); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'new'); await saved(); eq((await readFile()).tasks, []);
+  });
+  await test('damaged file at the start: clear message, restore keeps a copy', async () => {
+    const bad = JSON.stringify({ ...JSON.parse(F([T('Good')])), tasks: [T('Good'), null] }); await writeFile(bad); await load(); await until(() => $('#ovBox h1')?.textContent.includes('is damaged'), 'message');
+    ok(!$('#ovBox').textContent.includes('null') && ![...$$('#ovBox button')].some(b => b.textContent.startsWith('Start with'))); eq(await readText(), bad, 'untouched');
+    $('.bk .chip').click(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'restored'); eq(ev('data.tasks.map(t => t.title)'), ['Precious']); const copy = (await backupNames()).find(x => x.startsWith('tasks-damaged')); eq(await readBackup(copy), bad, 'damaged file is kept');
+    await (await backups()).removeEntry('tasks-backup-2099-01-01.json');
+  });
+  await test('failed save: retried by itself, red banner from the second failure', async () => {
+    await open(F([T('A')])); nav('List l1').click(); const bar = $('#banner'), fail = name => ev(`window.real ??= fileHandle; fileHandle = { name: real.name, getFile: () => real.getFile(), createWritable: async () => { throw new DOMException('x', '${name}'); } }`), settled = () => until(() => !ev('saving'), 'settled');
+    fail('NoModificationAllowedError'); add('One'); await ev('save()'); await settled(); ok(bar.hidden, 'one failure: no banner'); ev('fileHandle = real'); await until(() => ev('version === savedVersion'), 'retry'); ok((await readText()).includes('One'), 'saved without a click');
+    fail('NoModificationAllowedError'); add('Two'); await ev('save()'); await ev('save()'); await settled(); ok(!bar.hidden && bar.textContent.includes('Your latest changes are not saved') && bar.textContent.includes('Another program is using “tasks.json”') && bar.textContent.includes('Last saved at'), bar.textContent);
+    const r = bar.getBoundingClientRect(), s = $('#sidebar').getBoundingClientRect(); eq([r.top, r.left, r.width], [0, 0, W.innerWidth], 'across the top'); ok(Math.abs(s.top - r.bottom) < 1 && Math.abs(s.bottom - W.innerHeight) < 1 && r.height < 110, 'content moves down'); row('A').click(); await shot('banner-light'); await shot('banner-dark', true);
+    $('#pipBtn').click(); const w = await until(() => ev('pip'), 'window'), mini = w.document.querySelector('#miniAlert'); ok(!mini.hidden && mini.textContent.includes('not saved'), 'small window'); await shot('banner-mini-light', false, w); $('#pipBtn').click();
+    fail('NotAllowedError'); await ev('save()'); ok(bar.textContent.includes('no longer has permission')); ev('fileHandle = real; dirHandle.requestPermission ??= async () => "granted"'); press('Allow access'); await until(() => ev('version === savedVersion && !saveError'), 'saved'); ok(bar.hidden && Math.abs($('#sidebar').getBoundingClientRect().top) < 1, 'banner gone'); ok((await readText()).includes('Two'));
+  });
+  await test('file damaged while open: replaced with the tasks in the window, copy kept', async () => {
+    const count = async () => (await backupNames()).filter(x => x.startsWith('tasks-damaged')).length; for (const n of await backupNames()) if (n.startsWith('tasks-damaged')) await (await backups()).removeEntry(n);
+    await writeFile('{"tas'); add('Three'); await until(() => !$('#banner').hidden, 'banner'); press('Replace the file with these tasks'); await until(() => ev('version === savedVersion && !saveError'), 'saved'); ok((await readText()).includes('Three')); eq(await count(), 1); ok($('#banner').hidden);
+  });
+  await test('review: period, lists, steps, by day, leave out, copy, details', async () => {
+    const at = (n, hour = 9) => { const d = ev(`parseYmd(addDays(today(), ${-n}))`); d.setHours(hour); return d.toISOString(); }, done = (title, n, o = {}) => T(title, { done: true, doneAt: at(n), created: at(n + 100), ...o }), st = (title, n) => ({ id: 's-' + title, title, done: n !== null, doneAt: n === undefined ? null : n === null ? null : at(n), due: null });
+    await open(F([done('Now', 0), done('Edge', 13, { steps: [st('In a done task', 13)] }), done('Outside', 14), done('Other', 3, { listId: 'l2' }), done('No date', 0, { doneAt: null }),
+      T('Big', { created: at(2), status: 'progress', due: day(3), steps: [st('Part one', 1), st('Part two', null), st('Old step', undefined), st('Earlier part', 20)] }), T('Blocked', { listId: 'l2', status: 'waiting', created: at(50) }), T('Plain', { created: at(60) })], ['l1', 'l2']));
+    const stats = () => $$('.stat b').map(x => Number(x.textContent)), names = () => $$('.rv-row .name').map(x => x.textContent), fold = name => $$('.rv-row').find(r => r.querySelector('.name').textContent === name), items = () => $$('.rv-h')[0] && $$('.rv-item').filter(x => !x.querySelector('.pill')).map(x => x.querySelector('.ttitle').firstChild.textContent), btn = label => $$('#taskArea button').find(b => b.textContent === label);
+    $('#reviewBtn').click(); ok($('#reviewBtn').classList.contains('active') && !$$('#smart .active, #lists .active').length); eq([$('#titleInput').value, $('#addForm').hidden, $('#viewSwitch').hidden, $('#delList').hidden], ['Review', true, true, true]);
+    eq(stats(), [3, 1, 1, 1]); ok($('.stat').textContent.includes('2 more than the period before') && $('.stat').textContent.includes('+ 1 step of other tasks'), $('.stat').textContent); eq(names(), ['List l1', 'List l2']); eq(items(), [], 'folded'); eq([...$$('.rv-item .pill')].map(x => x.textContent), ['In progress', 'Waiting']); await shot('review-light');
+    fold('List l1').click(); eq(items(), ['Now', 'Part one', 'Edge'], 'newest first, a step counts on its own only if its task is still open'); ok(fold('List l1').textContent.includes('+ 1 step')); eq($$('.rv-item .ttitle .rv-of').map(x => x.textContent), ['Big'], 'the task of a step is next to its title');
+    $$('.rv-item').find(x => x.textContent.includes('Part one')).click(); eq([ev('ui.view'), $('#dTitle').value], ['review', 'Big'], 'details'); ok($('.rv-item.sel')); await shot('review-details-light');
+    $$('.step .check')[1].click(); ok(items().includes('Part two')); await saved(); const big = async () => (await readFile()).tasks.find(t => t.title === 'Big').steps.map(s => s.doneAt); eq(ev(`isoDay('${(await big())[1]}')`), day(0), 'the step has a date now'); eq((await big())[2], null, 'steps completed earlier have none'); $$('.step .check')[1].click(); ok(!items().includes('Part two')); await saved(); eq((await big())[1], null); ev('closeDetails()');
+    btn('By day').click(); eq(names(), [0, 1, 3, 13].map(n => ev(`dayLabel(addDays(today(), ${-n}))`))); $$('.rv-row')[1].click(); eq(items(), ['Part one']); await shot('review-day-dark', true); btn('By list').click();
+    btn('1 week').click(); eq(stats()[0], 2); btn('2 weeks').click(); $('.rv-prev').click(); eq(stats()[0], 1, 'the two weeks before'); ok(!$('.rv-item .pill') && names().length === 1); $('.rv-next').click(); eq(stats()[0], 3); ok($('.rv-next').disabled);
+    let text = ''; Object.defineProperty(W.navigator, 'clipboard', { configurable: true, value: { writeText: async x => { text = x; } } }); btn('Copy as text').click(); await until(() => text, 'copied');
+    const date = n => ev(`fmtDate(parseYmd(addDays(today(), ${-n})))`); eq(text.split('\n'), [`Review ${date(13)} – ${date(0)}`, '3 tasks done', '', 'List l1', '- Now', '- Part one (step of “Big”)', '- Edge', '', 'List l2', '- Other', '', 'In progress', '- Big (List l1)', '', 'Waiting', '- Blocked (List l2)']);
+    fold('List l2').querySelector('.icon-btn').click(); eq([stats(), names()], [[2, 1, 1, 0], ['List l1']], 'left out'); ok($('.rv-left').textContent.includes('List l2')); await saved(); eq(own(await readFile()).map(l => l.review), [true, false]); $('.rv-left button').click(); eq(names().length, 2); ok(!$('.rv-left')); await saved();
+    type($('#search'), 'edge'); eq(rows(), ['Edge']); type($('#search'), ''); eq(names().length, 2, 'back after a search'); $('#pipBtn').click(); await until(() => ev('pip'), 'window'); eq(ev('ui.mini'), 'today'); $('#pipBtn').click();
+    await load(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'reconnect'); ok($('.stats'), 'remembered'); nav('Today').click(); ok(!$('.stats') && !$('#taskArea').classList.contains('review') && !$('#listEmoji').disabled);
+  });
+  await test('delete old completed tasks: copy first, undo, open tasks stay', async () => {
+    const at = n => new Date(Date.now() - n * 864e5).toISOString();
+    await open(F([T('Old', { done: true, doneAt: at(400) }), T('Recent', { done: true, doneAt: at(300) }), T('Old but open', { created: at(900) }), T('No date', { done: true })])); const titles = () => ev('data.tasks.map(t => t.title)');
+    await ev('showBackups()'); press('Delete old done tasks…'); const label = 'Done more than a year ago: delete 1 task'; ok($('#ovBox').textContent.includes('4 tasks')); ok($$('#ovBox button').find(b => b.textContent.includes('2 years')).disabled); await shot('cleanup-light');
+    const copies = async () => (await backupNames()).filter(x => x.startsWith('tasks-before-cleanup')), dirH = 'window.dirWas ??= dirHandle; dirHandle';
+    ev(`${dirH} = { name: 'x', getDirectoryHandle: async () => { throw new Error('disk full'); } }`); press(label); await until(() => $$('.toast').some(x => x.textContent.includes('Nothing was deleted')), 'refused'); eq(titles().length, 4, 'no copy, no deletion'); ev('dirHandle = dirWas');
+    W.confirm = () => false; press(label); eq(titles().length, 4); W.confirm = () => true; press(label); await until(() => $('#overlay').hidden, 'done'); eq(titles(), ['Recent', 'Old but open', 'No date']); await saved(); eq((await readFile()).tasks.length, 3);
+    eq((await copies()).length, 1); ok((await readBackup((await copies())[0])).includes('"Old"')); await ev('showBackups()'); ok($('#ovBox').textContent.includes('before deleting old tasks')); ev('hideOverlay()');
+    [...$$('.toast button')].find(b => b.textContent === 'Undo').click(); eq(titles(), ['Old', 'Recent', 'Old but open', 'No date']); await saved(); $$('.toast').forEach(x => x.remove());
+    ev("undoStack = Array(60).fill('{}'); data.tasks[0].notes = 'x'.repeat(4e6); snap = snapshot(); data.tasks[0].title = 'Huge'; commit()"); ok(ev('undoStack.length') <= 25, 'undo needs less memory with a huge file'); ev("data.tasks[0].notes = ''; resetHistory(); commit()"); await saved();
+  });
+  await test('version 1 file migrates without losing data', async () => {
+    const v1 = { app: 'tasks-html', version: 1, updated: '2026-12-01T00:00:00.000Z', lists: [{ id: 'l1', name: 'Alt', order: 0 }], tasks: [{ id: 't1', listId: 'l1', title: 'Alte Aufgabe', done: false, doneAt: null,
+      important: true, due: '2026-12-18', remind: '2030-01-01T09:00', reminded: false, repeat: 'monthly', notes: 'n', steps: [{ id: 's1', title: 'Schritt', done: true }], created: '2026-12-01T00:00:00.000Z', order: -3 }] };
+    await writeFile(JSON.stringify(v1)); await load(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'open v1');
+    ev('commit()'); await saved(); const d = await readFile(); eq(d.version, 11); eq(d.lists.map(l => l.name), ['Alt', 'New tasks'], 'New tasks is added'); eq(d.lists[0].review, true); eq([d.profile, d.lists[0].color, d.tasks[0].todayOn, d.tasks[0].todayOrder], [{ name: '', avatar: '', todayColor: 'none', importantColor: 'none', nextColor: 'none', plannedColor: 'none', waitingColor: 'none' }, 'none', null, null]); const t = d.tasks[0], o = v1.tasks[0];
+    for (const k of Object.keys(o).filter(k => k !== 'steps')) eq(t[k], o[k], k);
+    eq([t.status, t.next, t.steps, d.lists[0].emoji], ['open', false, [{ id: 's1', title: 'Schritt', done: true, doneAt: null, due: null }], '']);
+  });
+  for (const [name, text, msg] of [['newer version', '{"version":12,"lists":[],"tasks":[]}', 'newer version'], ['invalid JSON', '{"tasks": [', 'is damaged']])
+    await test(`${name} is refused and not overwritten`, async () => {
+      await writeFile(text); await load(); await until(() => $('#ovBox').textContent.includes(msg), 'error message'); eq(await readText(), text);
+    });
+  await test('fallback mode without file access, delete list', async () => {
+    await load('fallback'); (await until(() => $('.btn.primary'), 'start screen')).click(); eq(ev('mode'), 'local');
+    $('#addList').click(); $('#vBoard').click(); add('Local'); await saved(); eq(JSON.parse(localStorage.getItem('tasksapp.data')).tasks[0].title, 'Local');
+    $('#delList').click(); eq(ev('data.lists.length'), 1); eq(ev('data.tasks.length'), 0); await saved();
+  });
+}
+run().catch(e => errors.push('Test run stopped: ' + (e.stack || e))).then(() => {
+  document.getElementById('log').textContent += errors.length ? `, ${errors.length} page errors` : '. Finished, you can close this tab.';
+  return fetch('/result', { method: 'POST', body: JSON.stringify({ tests, errors }) });
+}).then(() => { if (!errors.length && tests.every(t => t.ok)) window.close(); });
+</script>
+</body>
+</html>

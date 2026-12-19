@@ -1,0 +1,7 @@
+tasks.json
+!demo/tasks.json
+tasks-backup-*.json
+backups/
+dist/
+CLAUDE.local.md
+__pycache__/

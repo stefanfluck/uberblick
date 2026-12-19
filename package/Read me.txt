@@ -1,0 +1,29 @@
+UBERBLICK - a simple task list for Windows
+
+It runs in Microsoft Edge or Google Chrome. Nothing is installed, you need no
+account, and your tasks stay in a folder that you choose.
+
+
+START
+
+1. Right-click the zip file, choose "Extract All..." and select your OneDrive
+   folder. This creates the folder "Uberblick" there.
+2. Open that folder and double-click "Setup.cmd". It adds Uberblick to your
+   desktop and Start menu and opens it. If Windows shows a warning and you
+   trust the person who sent you the file, click "More info" > "Run anyway".
+3. In Uberblick, click "Choose a folder..." and select the same "Uberblick"
+   folder. Your tasks and daily backups are saved there.
+
+If Setup.cmd is blocked on your PC, double-click "uberblick.html" instead.
+
+
+GOOD TO KNOW
+
+- Pin it: search for Uberblick in the Start menu, right-click it and choose
+  "Pin to Start" or "Pin to taskbar".
+- After a restart, the browser may ask for access to your folder. Allow it.
+- Moved the folder, or using a second PC? Run Setup.cmd again.
+- New version: extract the new zip file to the same place and replace the
+  files. Your tasks are kept.
+- Passing it on: send the zip file, not your Uberblick folder. The folder
+  contains your tasks (tasks.json and the folder "backups").
