@@ -12,7 +12,7 @@ START
    desktop and Start menu and opens it. If Windows shows a warning and you
    trust the person who sent you the file, click "More info" > "Run anyway".
 3. In Uberblick, click "Choose a folder..." and select the same "Uberblick"
-   folder. Your tasks and daily backups are saved there.
+   folder, then click "Create". Your tasks and daily backups are saved there.
 
 If Setup.cmd is blocked on your PC, double-click "uberblick.html" instead.
 
@@ -26,4 +26,4 @@ GOOD TO KNOW
 - New version: extract the new zip file to the same place and replace the
   files. Your tasks are kept.
 - Passing it on: send the zip file, not your Uberblick folder. The folder
-  contains your tasks (tasks.json and the folder "backups").
+  contains your tasks (tasks.json or the names you chose, and "backups").

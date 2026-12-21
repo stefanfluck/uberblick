@@ -11,7 +11,7 @@ import base64, json, os, pathlib, re, subprocess, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PORT, TIMEOUT = 8765, 120
+PORT, TIMEOUT = 8765, 240      # only a limit: with screenshots, a run can take more than 2 minutes
 SHOTS = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 finished, results = threading.Event(), {}
 

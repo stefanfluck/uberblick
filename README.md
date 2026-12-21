@@ -10,7 +10,7 @@ You need the file `Uberblick.zip`.
 
 1. Right-click `Uberblick.zip`, choose **Extract All…** and select your OneDrive folder. This creates the folder `Uberblick` there.
 2. Open that folder and double-click `Setup.cmd`. It adds Uberblick to your desktop and Start menu and opens it. If Windows shows a warning and you trust the person who sent you the file, click **More info > Run anyway**.
-3. Click **Choose a folder…** and select the same `Uberblick` folder. The app creates `tasks.json` and daily backups there.
+3. Click **Choose a folder…** and select the same `Uberblick` folder, then click **Create**. The app creates `tasks.json` and daily backups there. You can also enter another name.
 4. Click **Set your name** at the top left to add your name and a picture or emoji.
 
 The app remembers the folder. After Edge was closed, it needs your permission again: press `Enter` and allow access. If Edge offers **Allow on every visit**, choose that, and your tasks open directly from then on.
@@ -32,8 +32,9 @@ Drag the tasks into the order you want. The order in your other lists stays the 
 The list starts fresh every day. **Suggestions** opens on the right and offers you:
 
 - tasks you had in Today on earlier days but didn't finish
+- tasks planned in the next 2 weeks
+- tasks planned in 2 to 4 weeks
 - your next steps
-- tasks due in the next 7 days
 
 Click **+** to add one to Today. What you finish stays visible under **Done today**.
 
@@ -70,9 +71,11 @@ Steps you marked as done before this version have no date, so they don't appear.
 
 ## Undo and backups
 
+**Saving** is automatic. The line below your tasks shows when they were last saved, for example `Saved 15:51 · 3 min ago`.
+
 **Undo:** press `Ctrl+Z` or click the arrow at the top right. `Ctrl+Y` brings a change back. This works for up to 100 changes, until you close the app.
 
-**Daily backups:** once a day, before your first change, the app saves a copy in the `backups` folder next to `tasks.json`. The last 14 are kept. To go back to one, click the gear next to your name, then **Backups** and **Restore**. If the gear turns red, there is a problem with saving or the backups. Your current tasks are saved there first.
+**Daily backups:** once a day, before your first change, the app saves a copy in the `backups` folder next to your tasks file. The last 14 are kept. To go back to one, click the gear next to your name, then **Backups** and **Restore**. If the gear turns red, there is a problem with saving or the backups. Your current tasks are saved there first.
 
 **If the file is empty or damaged** when you open the app, for example after an interrupted sync, the app changes nothing and offers you the backups to restore.
 
@@ -122,11 +125,12 @@ $s.Save()
 | Topic | Details |
 |---|---|
 | **Small window** | The button with the two frames at the top right opens a small window that stays on top of all other windows. It shows one list and a field for new tasks. You can minimize the main window, but don't close it. |
-| **Sidebar** | Click **Lists and Projects** or **Reminders** to fold the section or open it again. The number next to Reminders shows how many are active. When a reminder is due, the section opens by itself. |
+| **Sidebar** | Drag its right border to make it wider, for example for long list names. Double-click the border to reset it. The border of the task details works the same way. Click **Lists and Projects** or **Reminders** to fold the section or open it again. The number next to Reminders shows how many are active. When a reminder is due, the section opens by itself. |
 | **Reminders** | They are listed at the bottom left. When one is due, it moves to the top with a red time and a sound. It stays there until you click **In 10 min** or the crossed-out bell, which removes the reminder from the task. The task itself stays open. If it repeats, only this reminder is muted, and the next one comes as usual. Click a reminder to open its list and the task. This works only while the app is open; missed reminders appear the next time you open it. |
 | **Steps** | To turn a step into its own task, point at the step and click the arrow. The name and due date are kept. |
 | **Waiting** | Shows the waiting tasks of all lists, for example when you need an answer from someone. Set the status to **Waiting** in the task details, or drag the task to the Waiting column of the board. |
 | **Next steps** | The circled **N** marks a task as a next step, as in Getting Things Done. |
+| **Several files** | To keep work and private tasks apart, use one file for each, for example `work.json` and `home.json` in the same folder. Click the gear next to your name, then **Switch file**, to open another file or create a new one, empty or as a copy of your tasks. Each file has its own lists, name and backups. The app opens the last one you used. |
 | **Two PCs** | You can use the same OneDrive folder on two PCs. If both changed something, the changes are combined. If both changed the same detail of a task, the window that saves last keeps its version, tells you, and puts a copy of the other one under **Backups**. Wait until OneDrive has synced before you switch PCs. |
 | **Keyboard** | `N` new task, `>` search, `Esc` close, `Del` delete the selected task, `Ctrl+Z` undo, `Ctrl+Y` redo. |
 
@@ -134,10 +138,10 @@ $s.Save()
 
 Pass on `Uberblick.zip`. It contains the app, its icon, `Setup.cmd` and a short read-me. A OneDrive link works better than an email attachment, because some mail filters block zip files that contain scripts.
 
-**Don't pass on your own `Uberblick` folder.** It contains your tasks, notes, name and picture (`tasks.json` and `backups`).
+**Don't pass on your own `Uberblick` folder.** It contains your tasks, notes, name and picture (`tasks.json` or the names you chose, and `backups`).
 
 **Build the zip** (only if you work on the app itself, needs Python): run `python package/build.py` in the project folder. This creates `dist/Uberblick.zip` from the app files only.
 
 ## Update to a new version
 
-Extract the new `Uberblick.zip` to the same place as before and replace the files. Your `tasks.json` stays as it is and is converted the next time something is saved. If you use the app on several PCs, update all of them, because an older version refuses a file saved by a newer one.
+Extract the new `Uberblick.zip` to the same place as before and replace the files. Your tasks file stays as it is and is converted the next time something is saved. If you use the app on several PCs, update all of them, because an older version refuses a file saved by a newer one.

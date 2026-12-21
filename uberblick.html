@@ -114,7 +114,6 @@ kbd{font:inherit;font-size:11px;line-height:16px;min-width:18px;text-align:cente
 #status .file{display:flex;gap:4px;align-items:center;overflow:hidden;white-space:nowrap;padding-top:6px}
 #status .file b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
 #status .err{color:var(--danger)}
-#status .file .err{padding:0}
 
 /* main */
 #main{flex:1;min-width:0;display:flex;flex-direction:column;padding:24px 40px 0}
@@ -145,6 +144,8 @@ kbd{font:inherit;font-size:11px;line-height:16px;min-width:18px;text-align:cente
 #addForm{display:flex;align-items:center;gap:12px;height:38px;flex:none;border:1px solid var(--border);border-radius:4px;background:var(--panel);padding:0 10px;margin-bottom:5px}
 #addForm:focus-within{border-color:var(--accent)}
 #newTask{flex:1;min-width:0;height:100%;border:0;outline:none;background:transparent;padding:0}
+#saved{flex:none;height:34px;padding-top:6px;text-align:center;font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#saved.err{color:var(--danger)}
 #taskArea{flex:1;overflow:auto;padding:18px 0 48px}      /* top: room for the drop line above the first task */
 .group-h{display:flex;align-items:center;gap:6px;margin:32px 10px 8px;font-weight:600;font-size:12px;color:var(--muted);user-select:none}
 #taskArea>.group-h:first-child{margin-top:6px}
@@ -214,10 +215,11 @@ kbd{font:inherit;font-size:11px;line-height:16px;min-width:18px;text-align:cente
 /* details, suggestions */
 #details{position:relative;width:360px;flex:none;background:var(--bg);border-left:1px solid var(--line);display:flex;flex-direction:column}
 #dBody{flex:1;min-height:0;display:flex;flex-direction:column}
-#grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:5;touch-action:none}
-#grip::after{content:"";position:absolute;left:3px;top:0;bottom:0;width:2px;background:transparent}
-#grip:hover::after,#grip:focus-visible::after,#grip.on::after{background:var(--accent)}
-#grip:focus{outline:none}
+.grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:5;touch-action:none}
+#sideGrip{left:auto;right:-4px}
+.grip::after{content:"";position:absolute;left:3px;top:0;bottom:0;width:2px;background:transparent}
+.grip:hover::after,.grip:focus-visible::after,.grip.on::after{background:var(--accent)}
+.grip:focus{outline:none}
 body.resizing{cursor:col-resize;user-select:none}
 .d-scroll{flex:1;overflow:auto;padding:0 24px;display:flex;flex-direction:column}
 .card{flex:none;padding:20px 0;border-bottom:1px solid var(--line)}
@@ -359,9 +361,14 @@ body.resizing{cursor:col-resize;user-select:none}
 .bk span{flex:1}
 .bk small{color:var(--muted);font-size:12px;margin-left:10px;white-space:nowrap}
 .bk-list{max-height:40vh;overflow:auto;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.newfile label{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
+.newfile div{display:flex;align-items:center;gap:8px}
+.newfile input{flex:1;min-width:0;height:36px;padding:0 12px;border:1px solid var(--border);border-radius:4px;background:var(--bg)}
+.newfile .ov-err:empty{display:none}
 
 /* toasts */
-#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:60;width:max-content;max-width:min(440px,90vw)}
+body.mini #toasts{bottom:16px}
+#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:40px;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:60;width:max-content;max-width:min(440px,90vw)}
 .toast{background:#2a2e33;color:#f2f4f6;border-radius:4px;padding:10px 14px;box-shadow:var(--float);font-size:13px}
 .toast .t-title{color:#b4bcc5;font-size:12px}
 .toast .t-actions{display:flex;gap:16px;margin-top:6px}
@@ -379,12 +386,13 @@ body.mini{flex-direction:column;padding:10px 12px 0}
 .mini #miniList{padding-top:6px}
 
 @media (max-width:980px){ #details{position:fixed;right:0;top:0;bottom:0;z-index:20;box-shadow:var(--float)} }
-@media (max-width:640px){ #sidebar{width:200px} #main{padding:16px 14px 0} }
+@media (max-width:640px){ #main{padding:16px 14px 0} }
 </style>
 </head>
 <body>
 <div id="banner" role="alert" hidden></div>
 <aside id="sidebar">
+  <div id="sideGrip" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0" title="Drag to resize, double-click to reset"></div>
   <div id="meRow"><button id="me" title="Your name and picture"></button><button id="setBtn" class="icon-btn"></button></div>
   <div id="mePop" class="pop" hidden></div>
   <div id="setPop" class="pop" hidden><div id="status"></div></div>
@@ -413,8 +421,9 @@ body.mini{flex-direction:column;padding:10px 12px 0}
   </div>
   <form id="addForm" autocomplete="off"><span class="plus"></span><input id="newTask" aria-label="New task"><kbd>N</kbd></form>
   <div id="taskArea"></div>
+  <div id="saved"></div>
 </main>
-<section id="details" hidden><div id="grip" role="separator" aria-orientation="vertical" aria-label="Resize details" tabindex="0" title="Drag to resize, double-click to reset"></div><div id="dBody"></div></section>
+<section id="details" hidden><div id="grip" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize details" tabindex="0" title="Drag to resize, double-click to reset"></div><div id="dBody"></div></section>
 <div id="overlay" hidden><div class="ov-box" id="ovBox"></div></div>
 <div id="taskMenu" class="pop" role="menu" aria-label="Task" tabindex="-1" hidden></div>
 <div id="toasts"></div>
@@ -438,7 +447,7 @@ const COLORS = ['none', 'blue', 'teal', 'orange', 'violet', 'green', 'pink', 'am
 const KEEP_BACKUPS = 14, KEEP_COPIES = 5, UNDO_LIMIT = 100, UNDO_CHARS = 1e8;      // fewer undo steps if the file is huge
 const REMIND_TIME = '08:30';                 // used when only a date is chosen
 const DONE_LIMIT = 20;                       // newest completed cards shown on the board
-const DETAILS_W = 360, DETAILS_MIN = 300;
+const DETAILS_W = 360, DETAILS_MIN = 300, SIDE_W = 248, SIDE_MIN = 200, SIDE_MAX = 480, MAIN_MIN = 320;
 const EMOJI = [...'📋📌📁📚📝📅📊📈🎯🚀💡🔧🧪🔬📡💻📱📧📞👥🤝🎓💼💰🏠🏢🏥🏭🚗🚲🚆🌍🌳🌱💧🔥💨🛒🍎🎉🎵📷🎁🧹🔒⏰⭐⚡'];
 const FACES = [...'😀😎🤓🧐🥳🤠🤖👻🐱🐶🦊🐻🐼🦉🐝🦄'];
 const PIP = 'documentPictureInPicture' in window;
@@ -503,6 +512,7 @@ const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new D
 const parseDT = s => { const [a, b = '00:00'] = s.split('T'); const [y, m, d] = a.split('-').map(Number); const [hh, mm] = b.split(':').map(Number); return new Date(y, m - 1, d, hh || 0, mm || 0); };
 const fmtDT = d => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const timeAgo = ms => { const m = Math.floor(ms / 6e4); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : count(Math.floor(m / 1440), 'day') + ' ago'; };
 const fmtDate = d => isNaN(d) ? '' : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
 const today = () => ymd(new Date());
 const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
@@ -536,12 +546,12 @@ function nextDate(s, rule) {
 /* ---------- state ---------- */
 let data = null, mode = null;                 // mode: 'file' | 'local'
 let fileHandle = null, storedHandle = null;
-let dirHandle = null, storedDir = null;      // folder with tasks.json and backups/; null if only a single file was opened
+let dirHandle = null, storedDir = null;      // folder with the tasks file and backups/; null if only a single file was opened
 let backupDay = null, backupError = null, backupJob = null;
 let lastModified = 0, lastJson = '';
 let version = 0, savedVersion = 0, saving = false, saveTimer = null, lastSaved = null;
 let saveError = null, saveFails = 0;         // saveError: { kind, text }, shown in the red banner
-let ui = { view: 'today', selected: null, query: '', collapsed: {}, board: {}, detailsWidth: null, mini: 'today', review: { days: 14, by: 'list' }, suggest: false, suggestAll: false };
+let ui = { view: 'today', selected: null, query: '', collapsed: {}, board: {}, detailsWidth: null, sideWidth: null, mini: 'today', review: { days: 14, by: 'list' }, suggest: false, suggestAll: false };
 const openSteps = new Set(), allDone = new Set();   // expanded steps, boards showing all completed cards (not saved)
 let pip = null;                              // the small always-on-top window, if open
 let drag = null, timersOn = false, lastDay = today(), flashTimer = null, audioCtx = null;
@@ -645,12 +655,13 @@ function toggleToday(t) {
   commit({ details: ui.selected === t.id });
 }
 function suggestions() {               // each task appears once, in the first group that fits
-  const t0 = today(), t7 = addDays(t0, 7), left = data.tasks.filter(t => !t.done && !inToday(t)).sort(smartSort);
+  const t0 = today(), within = days => t => effDue(t) && effDue(t) <= addDays(t0, days), left = data.tasks.filter(t => !t.done && !inToday(t)).sort(smartSort);
   const take = fn => { const hits = left.filter(fn); hits.forEach(t => left.splice(left.indexOf(t), 1)); return hits; };
   return [
     ['Not finished from earlier days', take(t => t.todayOn && t.todayOn < t0).sort((a, b) => b.todayOn.localeCompare(a.todayOn))],
+    ['Planned in the next 2 weeks', take(within(14))],
+    ['Planned in 2–4 weeks', take(within(28))],
     ['Next steps', take(t => t.next)],
-    ['Due in the next 7 days', take(t => effDue(t) && effDue(t) <= t7)],
   ].filter(([, g]) => g.length);
 }
 let doneToast = null;
@@ -1285,9 +1296,15 @@ function markEmpty() {                 // a half-typed date has no value either,
   for (const i of document.querySelectorAll('#details :is([type=date],[type=time])')) i.classList.toggle('blank', !i.value && !i.validity.badInput);
 }
 function applyWidth(w = ui.detailsWidth || DETAILS_W) {   // keeps room for the sidebar and main area; the saved width is not changed
-  const max = innerWidth <= 980 ? innerWidth * 0.9 : innerWidth - $('#sidebar').offsetWidth - 320;
+  const max = innerWidth <= 980 ? innerWidth * 0.9 : innerWidth - $('#sidebar').offsetWidth - MAIN_MIN;
   w = Math.round(Math.max(DETAILS_MIN, Math.min(w, max)));
   $('#details').style.width = w + 'px';
+  return w;
+}
+function applySide(w = ui.sideWidth || (innerWidth <= 640 ? SIDE_MIN : SIDE_W)) {      // always leaves room for the details, so opening them doesn't move the sidebar
+  w = Math.round(Math.max(SIDE_MIN, Math.min(w, SIDE_MAX, innerWidth - MAIN_MIN - (innerWidth > 980 ? DETAILS_MIN : 0))));
+  $('#sidebar').style.width = w + 'px';
+  if (!$('#details').hidden) applyWidth();
   return w;
 }
 function autoGrow(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
@@ -1295,18 +1312,24 @@ function autoGrow(el) { el.style.height = 'auto'; el.style.height = el.scrollHei
 function renderStatus() {
   if (!data) return;
   const name = mode === 'file' ? fileHandle?.name : 'Browser storage';
-  renderBanner();
-  const state = saveError ? h('span', { class: 'err' }, version !== savedVersion ? 'not saved' : 'not readable')
-    : (saving || version !== savedVersion) ? h('span', null, 'saving…')
-    : h('span', null, lastSaved ? 'saved ' + hm(lastSaved) : 'up to date');
+  renderBanner(); renderSaved();
   const bad = !!(saveError || backupError);
   $('#setBtn').classList.toggle('err', bad); $('#setBtn').title = bad ? 'Settings: there is a problem with saving or the backups' : 'Settings';
   $('#status').replaceChildren(...[
-    h('div', { class: 'file', title: mode === 'file' ? 'All tasks are stored in this JSON file' : 'Stored in this browser only. Download backups regularly.' }, h('b', null, name), ' · ', state),
+    h('div', { class: 'file', title: mode === 'file' ? 'All tasks are stored in this JSON file' : 'Stored in this browser only. Download backups regularly.' }, h('b', null, name)),
     backupError ? h('div', { class: 'err', title: backupError }, 'Daily backup failed. Open Backups for details.') : null,
     h('div', { class: 'sep' }),
     h('button', { onclick: () => { closePops(); showBackups(); }, title: 'Daily backups, download and import' }, ic('copy'), mode === 'file' && !dirHandle ? 'Set up backups' : 'Backups'),
-    FS ? h('button', { onclick: () => { closePops(); showOverlay('choose'); }, title: 'Use a different folder or file' }, ic('folder'), 'Switch folder') : null].filter(Boolean));
+    FS ? h('button', { onclick: () => { closePops(); switchFile(); }, title: 'Open or create another tasks file, here or in a different folder' }, ic('folder'), 'Switch file') : null].filter(Boolean));
+}
+function renderSaved() {               // below the tasks; called again and again, because “x min ago” changes by itself
+  if (!data) return;
+  const el = $('#saved'), at = mode === 'file' ? lastModified && new Date(lastModified) : lastSaved, unsaved = version !== savedVersion;
+  const day = at && ymd(at) !== today() ? dueLabel(ymd(at)).replace('Yesterday', 'yesterday') + ' ' : '';
+  const text = saveError ? (unsaved ? 'Not saved' : 'File not readable') : saving || unsaved ? 'Saving…' : at ? `Saved ${day}${hm(at)} · ${timeAgo(Date.now() - at)}` : '';
+  el.classList.toggle('err', !!saveError);
+  el.title = mode === 'file' ? `Your tasks are saved in “${dirHandle?.name ? dirHandle.name + '\\' : ''}${fileHandle.name}”` : 'Your tasks are saved in this browser';
+  if (el.textContent !== text) el.textContent = text;
 }
 function explain(err) {                // what went wrong, for the banner
   const name = mode === 'file' ? `“${fileHandle.name}”` : 'The browser storage', where = dirHandle?.name ? ` in the folder “${dirHandle.name}”` : '', kind = err.kind || err.name;
@@ -1402,9 +1425,9 @@ function openTask(id) {
 }
 function closeDetails() { ui.selected = null; renderMain(); renderDetails(); }
 function loadPrefs() {
-  try { const p = JSON.parse(localStorage.getItem(LS_UI) || '{}'); if (p && typeof p === 'object') Object.assign(ui, { view: p.view || ui.view, collapsed: p.collapsed || {}, board: p.board || {}, detailsWidth: Number(p.detailsWidth) || null, review: { days: PERIODS[p.review?.days] ? p.review.days : 14, by: p.review?.by === 'day' ? 'day' : 'list' } }); } catch {}
+  try { const p = JSON.parse(localStorage.getItem(LS_UI) || '{}'); if (p && typeof p === 'object') Object.assign(ui, { view: p.view || ui.view, collapsed: p.collapsed || {}, board: p.board || {}, detailsWidth: Number(p.detailsWidth) || null, sideWidth: Number(p.sideWidth) || null, review: { days: PERIODS[p.review?.days] ? p.review.days : 14, by: p.review?.by === 'day' ? 'day' : 'list' } }); } catch {}
 }
-function savePrefs() { try { localStorage.setItem(LS_UI, JSON.stringify({ view: ui.view, collapsed: ui.collapsed, board: ui.board, detailsWidth: ui.detailsWidth, review: ui.review })); } catch {} }
+function savePrefs() { try { localStorage.setItem(LS_UI, JSON.stringify({ view: ui.view, collapsed: ui.collapsed, board: ui.board, detailsWidth: ui.detailsWidth, sideWidth: ui.sideWidth, review: ui.review })); } catch {} }
 
 /* ---------- undo: JSON snapshots in memory, until the page is closed ---------- */
 let undoStack = [], redoStack = [], snap = '', lastEdit = {}, undoToast = null;
@@ -1548,18 +1571,26 @@ async function retrySave() {
 }
 
 /* ---------- files ---------- */
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function settle() {              // finishes a running save and backup, so the state of the old file can't get into the next one
+  while (saving) await pause(50);
+  if (data && mode && version !== savedVersion) await save();
+  await backupJob;
+}
 async function connect(handle, ask, isNew = false, dir = null) {      // dir: permission for the folder covers the file in it
   const holder = dir || handle;
   try {
     let p = await holder.queryPermission({ mode: 'readwrite' });
     if (p !== 'granted' && ask) p = await holder.requestPermission({ mode: 'readwrite' });
     if (p !== 'granted') { storedHandle = handle; storedDir = dir; showOverlay('permission'); return false; }
+    await settle();
     let file = null, text = '';
     try { file = await handle.getFile(); text = await file.text(); }
     catch (err) { if (!(isNew && err.name === 'NotFoundError')) throw err; }
     const d = isNew && !text.trim() ? blank() : readTasks(text);
-    if (data && mode && version !== savedVersion) await save();      // flush the old file first
-    if (data && mode && version !== savedVersion && !isNew && !confirm('Your latest changes are not saved yet and would be lost. Open the other file anyway?')) return false;
+    while (saving) await pause(50);
+    if (data && mode && version !== savedVersion && !(isNew && text.trim()) && !confirm('Your latest changes are not saved yet and would be lost. Open the other file anyway?')) return false;
+    clearTimeout(saveTimer);           // no await from here until the new file is in place
     fileHandle = storedHandle = handle; dirHandle = storedDir = dir; mode = 'file'; backupDay = backupError = null;
     data = d; lastModified = file ? file.lastModified : 0; lastJson = text;
     version = savedVersion = saveFails = 0; saveError = null; lastSaved = null;
@@ -1578,7 +1609,7 @@ async function connect(handle, ask, isNew = false, dir = null) {      // dir: pe
   }
 }
 async function showDamaged(handle, dir, kind) {      // nothing is written until the user decides
-  let list = []; if (dir) try { list = (await listBackups(dir)).filter(b => b.d); } catch {}
+  let list = []; if (dir) try { list = (await listBackups(dir, handle)).filter(b => b.d); } catch {}
   const empty = kind === 'empty';
   $('#ovBox').replaceChildren(...[
     h('h1', null, empty ? `“${handle.name}” is empty` : `“${handle.name}” is damaged`),
@@ -1595,45 +1626,81 @@ async function showDamaged(handle, dir, kind) {      // nothing is written until
 async function restoreFile(handle, dir, b) {
   try {
     const text = await (await handle.getFile()).text();
-    if (text.trim()) await writeCopy('damaged', text, dir);
+    if (text.trim()) await writeCopy('damaged', text, dir, handle);
     const w = await handle.createWritable(); await w.write(JSON.stringify(b.d, null, 2)); await w.close();
   } catch (err) { showOverlay('choose', 'The backup could not be restored: ' + (err.message || err)); return; }
   if (await connect(handle, true, false, dir)) toast(`Restored the backup from ${b.label}.`, { timeout: 8000 });
 }
 async function writeText(dir, name, text) { const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(text); await w.close(); }
 async function findFile(dir, name) { try { return await dir.getFileHandle(name); } catch (err) { if (err.name === 'NotFoundError') return null; throw err; } }
-async function chooseFolder() {        // one folder for tasks.json and backups/
+async function chooseFolder() {        // one folder for the tasks files and backups/
   try {
     const dir = await window.showDirectoryPicker({ mode: 'readwrite', ...(fileHandle ? { startIn: fileHandle } : {}) });
-    if (mode === 'file' && await dir.resolve(fileHandle)) {                 // the current file is in there: only add the backups
+    if (mode === 'file' && !dirHandle && await dir.resolve(fileHandle)) {  // the current file is in there: only add the backups
       dirHandle = storedDir = dir; backupDay = null;
       await idbSet('dir', dir); await dailyBackup(); showBackups();
       return;
     }
-    let file = await findFile(dir, 'tasks.json');
-    if (file) {
-      if (data && !confirm(`“${dir.name}” already contains a tasks.json. Open it instead of your current tasks? Your current file is kept.`)) return;
-      await connect(file, true, false, dir);
-      return;
-    }
-    if (!confirm(data ? `Copy your ${data.tasks.length} tasks to “${dir.name}” and use them from there? Your current file is kept, but no longer updated.`
-      : `“${dir.name}” has no tasks.json yet. Start with an empty one?`)) return;
-    if (data) await writeText(dir, 'tasks.json', JSON.stringify(data, null, 2));
-    file = await dir.getFileHandle('tasks.json', { create: true });
-    await connect(file, true, true, dir);
+    await chooseFile(dir);
   } catch (err) {
     if (err.name !== 'AbortError') showOverlay('choose', err.message || String(err));
   }
 }
+async function switchFile() {          // without a folder (single file), the start screen offers both
+  if (!dirHandle) { showOverlay('choose'); return; }
+  try { await chooseFile(dirHandle); } catch (err) { showOverlay('choose', err.message || String(err)); }
+}
+async function taskFiles(dir) {        // the tasks files in a folder; files that can't be read are listed too, or they would seem lost
+  const out = [];
+  for await (const [name, handle] of dir.entries()) {
+    if (handle.kind !== 'file' || !/\.json$/i.test(name)) continue;
+    let text = '', json, d = null, note = 'not readable';
+    try { text = await (await handle.getFile()).text(); json = JSON.parse(text); } catch {}
+    if (json !== undefined && json?.app !== 'tasks-html' && name.toLowerCase() !== 'tasks.json') continue;      // belongs to another program
+    try { d = readTasks(text); } catch (err) { if (err.kind === 'newer') note = 'from a newer version'; }
+    out.push({ name, handle, d, note, current: !!fileHandle && await handle.isSameEntry(fileHandle) });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+async function chooseFile(dir) {       // opens the only file at once; otherwise the user picks one or creates a new one
+  const files = await taskFiles(dir), open = d => d.tasks.filter(t => !t.done).length;
+  if (!data && files.length === 1) { await connect(files[0].handle, true, false, dir); return; }
+  const error = h('div', { class: 'ov-err', role: 'alert' }), input = h('input', { id: 'newFile', value: files.length ? '' : 'tasks', placeholder: 'for example home', maxLength: 80, autocomplete: 'off', spellcheck: false });
+  const make = data ? [h('button', { class: 'btn', value: 'empty' }, 'Create an empty file'), h('button', { class: 'btn', value: 'copy' }, `Create a copy of your ${count(data.tasks.length, 'task')}`)] : [h('button', { class: 'btn', value: 'empty' }, 'Create')];
+  if (!files.length) { make.reverse(); make[0].classList.add('primary'); }      // Enter uses the first one: in a new folder, take the tasks along
+  $('#ovBox').replaceChildren(...[
+    h('h1', null, files.length ? 'Choose a file' : 'Create your tasks file'),
+    h('p', null, files.length ? `Each file in “${dir.name}” has its own lists, tasks and backups.` : `There are no tasks in “${dir.name}” yet. Your tasks will be saved there in one file, with daily backups.`),
+    files.length ? h('div', { class: 'bk-list' }, files.map(f => h('div', { class: 'bk' }, h('span', null, f.name, h('small', null, f.d ? count(open(f.d), 'open task') : f.note)),
+      f.current ? h('small', null, 'open now') : h('button', { class: 'chip', onclick: () => connect(f.handle, true, false, dir) }, 'Open')))) : null,
+    h('form', { class: 'newfile', onsubmit: async e => { e.preventDefault(); error.textContent = ''; error.textContent = await createFile(dir, input.value, e.submitter?.value === 'copy') || ''; } },
+      h('label', { htmlFor: 'newFile' }, files.length ? 'New file' : 'File name'), h('div', null, input, '.json'), error, make),
+    h('button', { class: 'btn', onclick: chooseFolder }, 'Choose a different folder…'),
+    data ? h('button', { class: 'btn', onclick: hideOverlay }, 'Cancel') : null].filter(Boolean));
+  $('#overlay').hidden = false; $('#overlay').classList.toggle('modal', !!data);
+  if (files.length) $('#ovBox .chip')?.focus(); else input.select();
+}
+async function createFile(dir, typed, copy) {      // returns what is wrong with the name; never touches a file that exists
+  const base = typed.trim().replace(/\.json$/i, '').trim(), name = base + '.json';
+  if (!base) return 'Enter a name.';
+  if (/[\\/:*?"<>|\x00-\x1f]/.test(base) || /^\.|\.$/.test(base)) return 'A file name can’t start or end with a dot or contain \\ / : * ? " < > |';
+  try {
+    if (await findFile(dir, name)) return `“${name}” already exists. Choose another name.`;
+    if (copy) await writeText(dir, name, JSON.stringify(data, null, 2));
+    await connect(await dir.getFileHandle(name, { create: true }), true, true, dir);
+  } catch (err) { return `“${name}” could not be created: ${err.message || err}`; }
+}
 
 /* Daily backups: the state before the day's first change, as normal files in backups/. They never block saving. */
-const BACKUP = /^tasks-backup-(\d{4}-\d\d-\d\d)\.json$/, COPY = /^tasks-(before-restore|before-cleanup|other-version)-(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)\d\d\.json$/;
+const stem = handle => handle ? handle.name.replace(/\.json$/i, '') : 'tasks';       // work.json has work-backup-<day>.json etc., so files can share a folder
+const ownFile = (handle, rest) => new RegExp(`^${stem(handle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-${rest}\\.json$`, 'i');
+const BACKUP = 'backup-(\\d{4}-\\d\\d-\\d\\d)', COPY = '(before-restore|before-cleanup|other-version)-(\\d{4}-\\d\\d-\\d\\d)-(\\d\\d)(\\d\\d)\\d\\d';
 const COPY_LABEL = { 'before-restore': 'before restoring', 'before-cleanup': 'before deleting old tasks', 'other-version': 'other window or PC' };
 const backupsDir = (dir = dirHandle) => dir.getDirectoryHandle('backups', { create: true });
-async function writeCopy(kind, text, parent) {      // kind: before-restore, before-cleanup, other-version or damaged
+async function writeCopy(kind, text, parent, handle = fileHandle) {      // kind: before-restore, before-cleanup, other-version or damaged
   const n = new Date(), dir = await backupsDir(parent);
-  await writeText(dir, `tasks-${kind}-${today()}-${pad(n.getHours())}${pad(n.getMinutes())}${pad(n.getSeconds())}.json`, text);
-  await prune(dir, new RegExp(`^tasks-${kind}-\\d{4}-\\d\\d-\\d\\d-\\d{6}\\.json$`), KEEP_COPIES);
+  await writeText(dir, `${stem(handle)}-${kind}-${today()}-${pad(n.getHours())}${pad(n.getMinutes())}${pad(n.getSeconds())}.json`, text);
+  await prune(dir, ownFile(handle, kind + '-\\d{4}-\\d\\d-\\d\\d-\\d{6}'), KEEP_COPIES);
 }
 async function prune(dir, pattern, keep) {
   const names = []; for await (const name of dir.keys()) if (pattern.test(name)) names.push(name);
@@ -1642,23 +1709,23 @@ async function prune(dir, pattern, keep) {
 function dailyBackup() {
   if (!dirHandle || !lastJson.trim() || backupDay === today()) return backupJob;
   return backupJob ??= (async () => {
-    const day = today(), name = `tasks-backup-${day}.json`, text = lastJson;
+    const day = today(), name = `${stem(fileHandle)}-backup-${day}.json`, mine = ownFile(fileHandle, BACKUP), text = lastJson;
     try {
       const dir = await backupsDir(), old = await findFile(dir, name);
       if (!old || !(await old.getFile()).size) await writeText(dir, name, text);
       backupDay = day; backupError = null;
-      await prune(dir, BACKUP, KEEP_BACKUPS);
+      await prune(dir, mine, KEEP_BACKUPS);
     } catch (err) { backupError = err.message || String(err); }
     finally { backupJob = null; renderStatus(); }
   })();
 }
-async function listBackups(parent) {
-  const dir = await backupsDir(parent), out = [];
-  for await (const [name, handle] of dir.entries()) {
-    const daily = BACKUP.exec(name), copy = COPY.exec(name);
+async function listBackups(parent, handle = fileHandle) {
+  const dir = await backupsDir(parent), out = [], dailyName = ownFile(handle, BACKUP), copyName = ownFile(handle, COPY);
+  for await (const [name, file] of dir.entries()) {
+    const daily = dailyName.exec(name), copy = copyName.exec(name);
     if (!daily && !copy) continue;
     const date = daily ? daily[1] : copy[2], day = parseYmd(date), label = `${WD[day.getDay()]} ${fmtDate(day)}`;
-    let d = null; try { d = normalize(JSON.parse(await (await handle.getFile()).text())); } catch {}
+    let d = null; try { d = normalize(JSON.parse(await (await file.getFile()).text())); } catch {}
     out.push({ sort: date + (copy ? copy[3] + copy[4] : ''), label: copy ? `${label}, ${copy[3]}:${copy[4]}, ${COPY_LABEL[copy[1]]}` : label, d });
   }
   return out.sort((a, b) => b.sort.localeCompare(a.sort));
@@ -1701,7 +1768,7 @@ async function showBackups() {
   if (dirHandle) { await dailyBackup(); try { list = await listBackups(); error = backupError; } catch (err) { error = err.message || String(err); } }
   $('#ovBox').replaceChildren(...[
     h('h1', null, 'Backups'),
-    h('p', null, dirHandle ? `Once a day, before your first change, a copy is saved in the folder “${dirHandle.name}\\backups”. The last ${KEEP_BACKUPS} are kept.`
+    h('p', null, dirHandle ? `Once a day, before your first change, a copy of “${fileHandle.name}” is saved in the folder “${dirHandle.name}\\backups”. The last ${KEEP_BACKUPS} are kept.`
       : mode === 'file' ? `Daily backups need a folder. Choose the one that contains “${fileHandle.name}”, or another one: your tasks can be copied there.`
       : 'Daily backups are not available with browser storage. Download a copy regularly.'),
     error ? h('div', { class: 'ov-err' }, 'The last backup failed: ' + error) : null,
@@ -1730,17 +1797,19 @@ function afterLoad() {
   if (!timersOn) {
     timersOn = true;
     setInterval(checkReminders, 15000);
+    setInterval(renderSaved, 15000);
     setInterval(checkExternal, 30000);
     setInterval(() => { if (today() !== lastDay) { lastDay = today(); renderSidebar(); renderMain(); } }, 60000);
   }
 }
 async function checkExternal() {      // reload if OneDrive (or another window) changed the file
   if (mode !== 'file' || !fileHandle || saving || version !== savedVersion || !$('#overlay').hidden) return;
+  const handle = fileHandle;
   try {
-    const f = await fileHandle.getFile();
-    if (f.lastModified === lastModified) return;
+    const f = await handle.getFile();
+    if (handle !== fileHandle || f.lastModified === lastModified) return;
     const text = await f.text();
-    if (saving || version !== savedVersion) return;
+    if (handle !== fileHandle || saving || version !== savedVersion) return;
     if (text === lastJson) { lastModified = f.lastModified; saveError = null; renderStatus(); return; }
     let d; try { d = readTasks(text); } catch (err) { saveError = explain(err); renderStatus(); return; }
     data = d; lastJson = text; lastModified = f.lastModified; saveError = null;
@@ -1751,7 +1820,7 @@ async function checkExternal() {      // reload if OneDrive (or another window) 
 }
 function downloadBackup() {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-  const a = h('a', { href: url, download: `tasks-backup-${today()}.json` });
+  const a = h('a', { href: url, download: `${stem(fileHandle)}-backup-${today()}.json` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
@@ -1766,7 +1835,7 @@ function showOverlay(state, msg) {
   } else {
     kids.push(h('p', null, state === 'permission'
       ? 'The browser asks for permission again after it was closed. If it offers “Allow on every visit”, choose that, and your tasks open directly next time.'
-      : 'Choose a folder for your tasks. It will contain one file, tasks.json, and daily backups. In a OneDrive folder they are also safe if your PC breaks.'));
+      : 'Choose a folder for your tasks. They are saved there in one file, with daily backups. In a OneDrive folder they are also safe if your PC breaks.'));
     if (storedHandle) kids.push(h('button', { class: 'btn primary', onclick: () => connect(storedHandle, true, false, storedDir) }, `Open “${storedDir?.name ? storedDir.name + '\\' : ''}${storedHandle.name}”`));
     kids.push(h('button', { class: 'btn' + (storedHandle ? '' : ' primary'), onclick: chooseFolder }, 'Choose a folder…'),
       h('button', { class: 'btn', onclick: openFile }, 'Open a single file, without daily backups…'));
@@ -1955,27 +2024,30 @@ $('#pipBtn').append(ic('pip')); $('#pipBtn').hidden = !PIP;
 $('#pipBtn').addEventListener('click', openPip);
 
 { // details pane: drag its left border to resize
-  const grip = $('#grip');
   $('#details').addEventListener('focusout', markEmpty);
   const refit = () => { const ti = $('#dTitle'); if (ti) autoGrow(ti); };
-  const keep = w => { ui.detailsWidth = w; savePrefs(); applyWidth(); refit(); };
-  const stop = () => { grip.classList.remove('on'); document.body.classList.remove('resizing'); };
-  let start = null;
-  grip.addEventListener('pointerdown', e => {
-    if (e.button) return;
-    start = { x: e.clientX, w: $('#details').offsetWidth, now: null };
-    try { grip.setPointerCapture(e.pointerId); } catch {}
-    grip.classList.add('on'); document.body.classList.add('resizing');
-  });
-  grip.addEventListener('pointermove', e => { if (start) { start.now = applyWidth(start.w + start.x - e.clientX); refit(); } });
-  grip.addEventListener('pointerup', () => { if (start?.now) keep(start.now); start = null; stop(); });
-  grip.addEventListener('pointercancel', () => { start = null; stop(); applyWidth(); refit(); });
-  grip.addEventListener('dblclick', () => keep(null));
-  grip.addEventListener('keydown', e => {
-    const step = { ArrowLeft: 20, ArrowRight: -20 }[e.key];
-    if (step) { e.preventDefault(); keep(applyWidth($('#details').offsetWidth + step)); }
-  });
-  window.addEventListener('resize', () => { if (!$('#details').hidden) { applyWidth(); refit(); } });
+  const resizer = (grip, pane, pref, apply, dir) => {      // dir: 1 if the pane gets wider to the right, -1 to the left
+    const keep = w => { ui[pref] = w; savePrefs(); apply(); refit(); };
+    const stop = () => { grip.classList.remove('on'); document.body.classList.remove('resizing'); };
+    let start = null;
+    grip.addEventListener('pointerdown', e => {
+      if (e.button) return;
+      start = { x: e.clientX, w: pane.offsetWidth, now: null };
+      try { grip.setPointerCapture(e.pointerId); } catch {}
+      grip.classList.add('on'); document.body.classList.add('resizing');
+    });
+    grip.addEventListener('pointermove', e => { if (start) { start.now = apply(start.w + dir * (e.clientX - start.x)); refit(); } });
+    grip.addEventListener('pointerup', () => { if (start?.now) keep(start.now); start = null; stop(); });
+    grip.addEventListener('pointercancel', () => { start = null; stop(); apply(); refit(); });
+    grip.addEventListener('dblclick', () => keep(null));
+    grip.addEventListener('keydown', e => {
+      const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+      if (step) { e.preventDefault(); keep(apply(pane.offsetWidth + dir * step)); }
+    });
+  };
+  resizer($('#grip'), $('#details'), 'detailsWidth', applyWidth, -1);
+  resizer($('#sideGrip'), $('#sidebar'), 'sideWidth', applySide, 1);
+  window.addEventListener('resize', () => { applySide(); refit(); });
 }
 $('#addForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -2027,7 +2099,7 @@ document.addEventListener('keydown', e => {
   else if ((e.key === 'n' || e.key === 'N') && !$('#addForm').hidden) { e.preventDefault(); $('#newTask').focus(); }
   else if (e.key === 'Delete' && ui.selected) { const t = taskById(ui.selected); if (t) deleteTask(t); }
 });
-window.addEventListener('focus', () => { checkExternal(); checkReminders(); });
+window.addEventListener('focus', () => { checkExternal(); checkReminders(); renderSaved(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (data && version !== savedVersion) save(); }
   else if (flashTimer) { clearInterval(flashTimer); flashTimer = null; updateTitle(); }
@@ -2036,7 +2108,7 @@ document.addEventListener('pointerdown', () => { if (!audioCtx) try { audioCtx =
 window.addEventListener('beforeunload', e => { if (data && (version !== savedVersion || saveError)) { save(); e.preventDefault(); e.returnValue = ''; } });
 
 (async function start() {
-  loadPrefs();
+  loadPrefs(); applySide();
   if (!FS) { showOverlay(); return; }
   try { storedHandle = (await idbGet('file')) || null; } catch {}
   try { storedDir = (await idbGet('dir')) || null; } catch {}

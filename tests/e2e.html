@@ -95,7 +95,7 @@ async function run() {
   await load();
   await test('choose a folder, create file', async () => {
     const btn = await until(() => $$('.btn').find(b => b.textContent.startsWith('Choose a folder')), 'start screen');
-    btn.click(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'file mode'); await saved();
+    btn.click(); (await until(() => $('#newFile') && [...$$('#ovBox button')].find(b => b.textContent === 'Create'), 'file name')).click(); eq($('#newFile').value, 'tasks'); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'file mode'); await saved();
     eq((await readFile()).version, 11, 'version'); eq((await readFile()).lists.map(l => l.name), ['New tasks'], 'starts with New tasks only'); ok(D.title.startsWith('Uberblick'));
   });
   await test('rename list, add lists and tasks', async () => {
@@ -220,6 +220,16 @@ async function run() {
     p('pointerdown', 1000); p('pointermove', 900); p('pointerup', 900);
   });
   $$('.toast').forEach(x => x.remove());
+  await test('sidebar width: drag, limits, saved, small window, keys, double-click resets', async () => {
+    const side = $('#sidebar'), grip = $('#sideGrip'), main = $('#main'), name = nav('Projekt').querySelector('.name'), cut = () => name.scrollWidth > name.clientWidth; eq([side.offsetWidth, $('#details').hidden], [248, false], 'default, details open');
+    const p = (t, x) => grip.dispatchEvent(new W.PointerEvent(t, { bubbles: true, clientX: x, button: 0, pointerId: 1 })); name.textContent = 'A project with a rather long name for the list'; ok(cut(), 'long name is cut off');
+    p('pointerdown', 248); p('pointermove', 420); p('pointerup', 420); eq(side.offsetWidth, 420, 'wider'); ok(!cut(), 'long name fits'); eq(JSON.parse(localStorage.getItem('tasksapp.ui')).sideWidth, 420, 'saved'); await shot('side-wide-light'); await shot('side-wide-dark', true);
+    p('pointerdown', 420); p('pointermove', -3000); eq(side.offsetWidth, 200, 'minimum'); p('pointermove', 3000); eq(side.offsetWidth, 480, 'maximum'); ev('applyWidth(5000)'); ok(main.offsetWidth >= 319, 'main area keeps its space'); p('pointercancel', 0); eq(side.offsetWidth, 420, 'cancel restores');
+    ev('ui.sideWidth = null; loadPrefs(); applySide()'); eq(side.offsetWidth, 420, 'read again');
+    frame.style.width = '1000px'; await until(() => side.offsetWidth === 380, 'gives way in a small window'); ok(main.offsetWidth >= 318 && $('#details').offsetWidth === 300, 'room for all three'); eq(ev('ui.sideWidth'), 420, 'saved width stays');
+    frame.style.width = ''; await until(() => side.offsetWidth === 420, 'back'); key(grip, 'ArrowRight'); eq(side.offsetWidth, 440); key(grip, 'ArrowLeft'); eq(side.offsetWidth, 420);
+    grip.dispatchEvent(new W.MouseEvent('dblclick', { bubbles: true })); eq([side.offsetWidth, ev('ui.sideWidth')], [248, null], 'reset'); ev('renderSidebar()');
+  });
   await test('board: all four columns fit next to the details pane', async () => { const a = $('#taskArea'); ok(a.scrollWidth <= a.clientWidth, `${a.scrollWidth} > ${a.clientWidth}`); });
   await shot('board-light'); await shot('board-dark', true);
 
@@ -263,10 +273,17 @@ async function run() {
   await test('settings: file, backups and folder behind the gear', async () => {
     const pop = $('#setPop'), gear = $('#setBtn'), labels = () => [...pop.querySelectorAll('button')].map(b => b.textContent), box = el => el.getBoundingClientRect(); await saved();
     ok(pop.hidden && !$('#sidebar footer') && !gear.classList.contains('err')); ok(box(gear).left >= box($('#me')).right && Math.abs(box(gear).top + box(gear).height / 2 - box($('#me')).top - box($('#me')).height / 2) < 1, 'right of the name, same height');
-    gear.click(); ok(!pop.hidden && pop.textContent.includes('tasks.json')); eq(labels(), ['Backups', 'Switch folder']); ok(box(pop).right <= box($('#sidebar')).right); await shot('settings-light'); await shot('settings-dark', true); key(D.body, 'Escape'); ok(pop.hidden, 'Esc');
+    gear.click(); ok(!pop.hidden && pop.textContent.includes('tasks.json')); eq(labels(), ['Backups', 'Switch file']); ok(box(pop).right <= box($('#sidebar')).right); await shot('settings-light'); await shot('settings-dark', true); key(D.body, 'Escape'); ok(pop.hidden, 'Esc');
     gear.click(); $('#me').click(); ok(pop.hidden && !$('#mePop').hidden, 'one at a time'); gear.click(); ok(!pop.hidden && $('#mePop').hidden); gear.click(); ok(pop.hidden, 'second click closes');
     gear.click(); [...pop.querySelectorAll('button')][0].click(); ok(pop.hidden); await until(() => !$('#overlay').hidden, 'backups'); ev('hideOverlay()');
     ev('backupError = "x"; renderStatus()'); ok(gear.classList.contains('err') && gear.title.includes('problem'), 'a problem shows on the gear'); await shot('settings-error-light'); ev('backupError = null; renderStatus()'); ok(!gear.classList.contains('err'));
+  });
+  await test('time of the last save below the tasks', async () => {
+    await saved(); const el = $('#saved'), box = x => x.getBoundingClientRect(), mid = r => r.left + r.width / 2; ok(/^Saved \d\d:\d\d · (just now|\d+ min ago)$/.test(el.textContent), el.textContent); ok(!/saved/i.test($('#status').textContent) && $('#status').textContent.includes('tasks.json'), 'no longer in the gear menu');
+    ok(Math.abs(mid(box(el)) - mid(box($('#main')))) < 1, 'centered'); ok(box($('#taskArea')).bottom <= box(el).top && box(el).bottom <= W.innerHeight, 'covers no task'); ev("toast('Message')"); ok(box($('.toast')).bottom <= box(el).top, 'not covered by messages'); await shot('saved-light'); await shot('saved-dark', true); $$('.toast').forEach(x => x.remove());
+    eq(ev('[0, 59e3, 6e4, 3599e3, 36e5, 864e5 - 1, 864e5, 3 * 864e5].map(timeAgo)'), ['just now', 'just now', '1 min ago', '59 min ago', '1 h ago', '23 h ago', '1 day ago', '3 days ago']);
+    const at = back => { ev(`lastModified = Date.now() - ${back}; renderSaved()`); return el.textContent; }; ok(at(5 * 6e4).endsWith(' · 5 min ago')); ok(/^Saved (yesterday|\w{3} \d\d\.\d\d\.) \d\d:\d\d · 1 day ago$/.test(at(25 * 36e5)), el.textContent); ok(/^Saved .*\d\d\.\d\d\..* · 5 days ago$/.test(at(5 * 864e5)), el.textContent);
+    await ev('checkExternal()'); ok(/(just now|\d min ago)$/.test(el.textContent), 'file time again'); ev('commit()'); eq(el.textContent, 'Saving…'); await saved(); await until(() => el.textContent.endsWith('just now'), 'saved');
   });
   await test('reminder fields: 08:30 by default, time can be changed', async () => {
     const d = $('#details [aria-label="Reminder date"]'), tm = $('#details [aria-label="Reminder time"]'); type(d, day(4), 'change'); eq([tm.value, task('B').remind], ['08:30', day(4) + 'T08:30']);
@@ -367,11 +384,13 @@ async function run() {
     await saved(); eq((await readFile()).lists.filter(l => l.id === 'inbox').length, 1); eq(ev("normalize({ lists: [{ id: 'a', name: 'A' }], tasks: [{ title: 'lost', listId: 'gone' }, { title: 'x', listId: 'a' }] }).tasks.map(t => t.listId)"), ['inbox', 'a'], 'tasks without a list');
     W.was = was; ev('data = normalize(JSON.parse(window.was)); ui.view = "today"; ui.selected = null; resetHistory(); commit({ details: true })'); $$('.toast').forEach(x => x.remove()); await saved();
   });
-  await test('suggestions: unfinished from earlier, next steps, due soon, each once', async () => {
+  await test('suggestions: unfinished from earlier, planned within 2 and 4 weeks, next steps, each once', async () => {
     Object.assign(task('Quick today'), { todayOn: day(-1), next: true }); Object.assign(task('Still open'), { todayOn: day(-6) }); ev('commit()');
     ok(!row('Quick today'), 'yesterday has expired'); ok(!$('.sugg-box'), 'closed at first'); ok(/\((\d+)\)/.test($('#suggBtn').textContent), 'counter'); $('#suggBtn').click();
     const groups = () => { const out = {}; let k; for (const e of $('.sugg-box').children) { if (e.matches('.group-h')) out[k = e.textContent.replace(/ \(.*/, '')] = []; else if (e.matches('.sugg')) out[k].push(e.querySelector('.ttitle').textContent); } return out; };
-    eq(groups(), { 'Not finished from earlier days': ['Quick today', 'Still open'], 'Next steps': ['A'], 'Due in the next 7 days': ['B', 'Weekly'] });
+    eq(groups(), { 'Not finished from earlier days': ['Quick today', 'Still open'], 'Planned in the next 2 weeks': ['B', 'Weekly'], 'Next steps': ['A'] });
+    eq(Object.keys(groups()), ['Not finished from earlier days', 'Planned in the next 2 weeks', 'Next steps'], 'order of the groups');
+    const oldDue = task('A').due; for (const [n, g] of [[14, 'Planned in the next 2 weeks'], [15, 'Planned in 2–4 weeks'], [28, 'Planned in 2–4 weeks'], [29, 'Next steps']]) { task('A').due = day(n); eq(ev("suggestions().filter(([, g]) => g.some(t => t.title === 'A')).map(([name]) => name)"), [g], `next step due in ${n} days`); } task('A').due = oldDue;
     ok($('.sugg').textContent.includes('Last in Today: Yesterday'));
     const sugg = x => $$('.sugg').find(s => s.querySelector('.ttitle').textContent === x);
     sugg('Quick today').querySelector('.plus-btn').click(); ok(row('Quick today') && !sugg('Quick today') && $('.sugg-box'), 'added, box stays open'); eq(task('Quick today').todayOn, day(0));
@@ -429,8 +448,8 @@ async function run() {
     ok((await readFile()).tasks.some(x => x.title === 'Saved anyway')); ok($('#status').textContent.includes('Daily backup failed')); ev('dirHandle = window.realDir; commit()'); await saved(); ok(!$('#status').textContent.includes('failed'));
   });
   await test('single file: opens without folder, backups can be added later', async () => {
-    const n = ev('data.tasks.length'); [...$$('#status button')].find(b => b.textContent === 'Switch folder').click(); [...$$('.btn')].find(b => b.textContent.startsWith('Open a single file')).click();
-    await until(() => $('#overlay').hidden && !ev('dirHandle'), 'file only'); const b = [...$$('#status button')].find(x => x.textContent === 'Set up backups'); b.click(); (await until(() => $('#ovBox .primary'), 'folder button')).click();
+    const n = ev('data.tasks.length'); ev('showOverlay("choose")'); [...$$('.btn')].find(b => b.textContent.startsWith('Open a single file')).click();
+    await until(() => $('#overlay').hidden && !ev('dirHandle'), 'file only'); [...$$('#status button')].find(b => b.textContent === 'Switch file').click(); ok([...$$('#ovBox .btn')].some(b => b.textContent.startsWith('Choose a folder')), 'without a folder: start screen'); ev('hideOverlay()'); const b = [...$$('#status button')].find(x => x.textContent === 'Set up backups'); b.click(); (await until(() => $('#ovBox .primary'), 'folder button')).click();
     await until(() => ev('!!dirHandle') && $$('.bk').length, 'folder added'); key(D.body, 'Escape'); ok($('#overlay').hidden); eq(ev('data.tasks.length'), n);
   });
   await test('profile: name, initials, emoji, picture, saved in the file', async () => {
@@ -540,7 +559,7 @@ async function run() {
   await test('failed save: retried by itself, red banner from the second failure', async () => {
     await open(F([T('A')])); nav('List l1').click(); const bar = $('#banner'), fail = name => ev(`window.real ??= fileHandle; fileHandle = { name: real.name, getFile: () => real.getFile(), createWritable: async () => { throw new DOMException('x', '${name}'); } }`), settled = () => until(() => !ev('saving'), 'settled');
     fail('NoModificationAllowedError'); add('One'); await ev('save()'); await settled(); ok(bar.hidden, 'one failure: no banner'); ev('fileHandle = real'); await until(() => ev('version === savedVersion'), 'retry'); ok((await readText()).includes('One'), 'saved without a click');
-    fail('NoModificationAllowedError'); add('Two'); await ev('save()'); await ev('save()'); await settled(); ok(!bar.hidden && bar.textContent.includes('Your latest changes are not saved') && bar.textContent.includes('Another program is using “tasks.json”') && bar.textContent.includes('Last saved at'), bar.textContent);
+    fail('NoModificationAllowedError'); add('Two'); await ev('save()'); await ev('save()'); await settled(); ok(!bar.hidden && bar.textContent.includes('Your latest changes are not saved') && bar.textContent.includes('Another program is using “tasks.json”') && bar.textContent.includes('Last saved at'), bar.textContent); ok($('#saved').textContent === 'Not saved' && $('#saved').classList.contains('err'), 'also below the tasks');
     const r = bar.getBoundingClientRect(), s = $('#sidebar').getBoundingClientRect(); eq([r.top, r.left, r.width], [0, 0, W.innerWidth], 'across the top'); ok(Math.abs(s.top - r.bottom) < 1 && Math.abs(s.bottom - W.innerHeight) < 1 && r.height < 110, 'content moves down'); row('A').click(); await shot('banner-light'); await shot('banner-dark', true);
     $('#pipBtn').click(); const w = await until(() => ev('pip'), 'window'), mini = w.document.querySelector('#miniAlert'); ok(!mini.hidden && mini.textContent.includes('not saved'), 'small window'); await shot('banner-mini-light', false, w); $('#pipBtn').click();
     fail('NotAllowedError'); await ev('save()'); ok(bar.textContent.includes('no longer has permission')); ev('fileHandle = real; dirHandle.requestPermission ??= async () => "granted"'); press('Allow access'); await until(() => ev('version === savedVersion && !saveError'), 'saved'); ok(bar.hidden && Math.abs($('#sidebar').getBoundingClientRect().top) < 1, 'banner gone'); ok((await readText()).includes('Two'));
@@ -548,6 +567,24 @@ async function run() {
   await test('file damaged while open: replaced with the tasks in the window, copy kept', async () => {
     const count = async () => (await backupNames()).filter(x => x.startsWith('tasks-damaged')).length; for (const n of await backupNames()) if (n.startsWith('tasks-damaged')) await (await backups()).removeEntry(n);
     await writeFile('{"tas'); add('Three'); await until(() => !$('#banner').hidden, 'banner'); press('Replace the file with these tasks'); await until(() => ev('version === savedVersion && !saveError'), 'saved'); ok((await readText()).includes('Three')); eq(await count(), 1); ok($('#banner').hidden);
+  });
+  await test('several files in one folder: switch, create, copy, own backups', async () => {
+    const root = await dir(), put = async (name, text) => { const w = await (await root.getFileHandle(name, { create: true })).createWritable(); await w.write(text); await w.close(); }, get = async name => (await (await root.getFileHandle(name)).getFile()).text();
+    const names = () => $$('#ovBox .bk').map(b => b.querySelector('span').firstChild.textContent), titles = () => ev('data.tasks.map(t => t.title)'), current = name => until(() => ev('fileHandle.name') === name && $('#overlay').hidden, name);
+    const chooser = async () => { [...$$('#status button')].find(b => b.textContent === 'Switch file').click(); await until(() => !$('#overlay').hidden && $('#newFile'), 'chooser'); }, go = async name => { $$('#ovBox .bk').find(b => b.textContent.startsWith(name)).querySelector('button').click(); await current(name); };
+    const create = async (name, label) => { $('#newFile').value = name; press(label); }, refused = async (name, msg) => { await create(name, 'Create an empty file'); await until(() => $('.newfile .ov-err').textContent.includes(msg), msg); };
+    await put('settings.json', '{"a":1}'); await put('broken.json', '{"tas'); await open(F([T('Work task')])); await ev('dailyBackup()'); const work = await readText(), workBackups = async () => (await backupNames()).filter(x => x.startsWith('tasks-')), before = await workBackups();
+    await chooser(); eq(names(), ['broken.json', 'tasks.json'], 'other JSON files are left out'); eq($$('#ovBox .bk').map(b => !!b.querySelector('button')), [true, false], 'the open file has no button'); await shot('files-light'); await shot('files-dark', true);
+    await refused('Tasks'.toLowerCase() + '.json', 'already exists'); await refused('a/b', 'can’t'); await refused('..', 'can’t'); await refused('  ', 'Enter a name'); eq(await readText(), work, 'untouched');
+    await create('home (1+1)', 'Create an empty file'); await current('home (1+1).json'); eq([titles(), await readText() === work], [[], true]); nav('New tasks').click(); add('Home task'); await saved();
+    const homeBackup = `home (1+1)-backup-${day(0)}.json`; await ev('backupJob'); await (await backups()).removeEntry(homeBackup); ev('backupDay = null'); add('Second'); await saved(); ok((await readBackup(homeBackup)).includes('Home task'), 'backup with the name of the file'); eq((await ev('listBackups()')).length, 1, 'only its own backups'); eq(await workBackups(), before, 'the other backups stay');
+    await ev('writeCopy("before-restore", "{}")'); eq((await ev('listBackups()')).length, 2); eq(await workBackups(), before);
+    await load(); await until(() => ev('mode') === 'file' && $('#overlay').hidden && nav('Today'), 'reload'); eq([ev('fileHandle.name'), titles().sort()], ['home (1+1).json', ['Home task', 'Second']], 'the last file opens again');
+    nav('New tasks').click(); await chooser(); ev(`{ const real = fileHandle; fileHandle = { name: real.name, getFile: () => real.getFile(), createWritable: async () => { await pause(400); return real.createWritable(); } }; } data.tasks[0].title = 'Slow save'; commit(); save()`); ok(ev('saving'), 'still saving');
+    await go('tasks.json'); ok((await get('home (1+1).json')).includes('Slow save'), 'the old file is saved first'); eq([titles(), await readText(), ev('lastJson') === work, ev('version === savedVersion')], [['Work task'], work, true, true], 'nothing gets mixed'); ok((await ev('listBackups()')).length >= 1, 'backups of tasks.json');
+    await chooser(); await create('copy.json', 'Create a copy of your 1 task'); await current('copy.json'); eq([titles(), JSON.parse(await get('copy.json')).tasks.length], [['Work task'], 1]);
+    await chooser(); $$('#ovBox .bk').find(b => b.textContent.startsWith('broken')).querySelector('button').click(); await until(() => $('#ovBox h1').textContent.includes('is damaged'), 'damaged'); ok(!$('.bk'), 'no backups of other files are offered'); eq(await get('broken.json'), '{"tas'); press('Cancel'); eq(ev('fileHandle.name'), 'copy.json');
+    await chooser(); await go('tasks.json'); for (const n of ['settings.json', 'broken.json', 'home (1+1).json', 'copy.json']) await root.removeEntry(n); for (const n of await backupNames()) if (/^(home|copy)/.test(n)) await (await backups()).removeEntry(n);
   });
   await test('review: period, lists, steps, by day, leave out, copy, details', async () => {
     const at = (n, hour = 9) => { const d = ev(`parseYmd(addDays(today(), ${-n}))`); d.setHours(hour); return d.toISOString(); }, done = (title, n, o = {}) => T(title, { done: true, doneAt: at(n), created: at(n + 100), ...o }), st = (title, n) => ({ id: 's-' + title, title, done: n !== null, doneAt: n === undefined ? null : n === null ? null : at(n), due: null });
